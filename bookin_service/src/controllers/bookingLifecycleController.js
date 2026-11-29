@@ -39,6 +39,8 @@ const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, ne
 // ---------------------------------------------------------------------------
 export const listDriverRequestsController = asyncHandler(async (req, res) => {
   const query = validate(driverListQuerySchema, req.query);
+  console.log(query);
+  console.log(req.user.id);
   const bookings = await listDriverBookings(req.user.id, query);
 
   res.json({

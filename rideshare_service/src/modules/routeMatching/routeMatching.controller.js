@@ -69,3 +69,23 @@ export const updateRideSeats = asyncHandler(async (req, res) => {
 
   return res.status(200).json({ success: true, data: updated });
 });
+
+
+
+
+export const updateRideReuestSeats = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const delta = Number(req.body?.delta);
+
+  if (!Number.isInteger(delta) || delta === 0) {
+    return res.status(400).json({ success: false, message: 'delta must be a non-zero integer' });
+  }
+
+  const updated = await updateSeatsById(id, delta);
+
+  if (!updated) {
+    return res.status(404).json({ success: false, message: 'Route not found' });
+  }
+
+  return res.status(200).json({ success: true, data: updated });
+});

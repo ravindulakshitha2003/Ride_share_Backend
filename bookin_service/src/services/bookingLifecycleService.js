@@ -178,9 +178,13 @@ export async function acceptBooking(driverId, bookingId) {
   // Rule of thumb: never make slow network calls while holding DB locks.
   // We first need the ride id, so do a quick unlocked read.
   const row = await findBookingById(bookingId);
+
+  
   if (!row || row.driver_id !== driverId) {
     throw new HttpError(404, 'Booking not found', { code: 'BOOKING_NOT_FOUND' });
   }
+
+  
   const ride = await getRideById(row.ride_id);
 
   const result = await changeBookingStatus({
@@ -205,6 +209,8 @@ export async function acceptBooking(driverId, bookingId) {
       }
     },
   });
+
+  
 
   // After successful commit: decrement available_seats in rideshare service
   await updateRideSeats(row.ride_id, -row.requested_seats);

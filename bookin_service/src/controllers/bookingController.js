@@ -41,11 +41,17 @@ export async function createBookingController(req, res, next) {
       });
     }
 
+    // set the paylord with driverID
+
+      parsed.data.driverId=driverId;
+
     // 3. Create booking in PostgreSQL
     const booking = await createBooking(
       req.user.id,
       parsed.data
     );
+
+    
   
 
     // 4. Prepare common booking information

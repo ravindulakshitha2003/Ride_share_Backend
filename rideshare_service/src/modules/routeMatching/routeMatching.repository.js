@@ -241,3 +241,16 @@ export async function updateSeatsById(routeId, delta) {
   );
   return result.rows[0] || null;
 }
+
+export async function updateRequestSeats(routeId, delta) {
+  const result = await pool.query(
+    `UPDATE driver_routes
+        SET no_of_requests = GREATEST(0, COALESCE(no_of_requests, 0) + $2),
+            updated_at = NOW()
+      WHERE route_id = $1
+      RETURNING route_id, no_of_requests, status`,
+    [routeId, delta]
+  );
+
+  return result.rows[0] || null;
+}

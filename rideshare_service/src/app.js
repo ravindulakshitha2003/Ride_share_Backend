@@ -25,6 +25,7 @@ app.get('/health', (req, res) => {
 // Internal routes for booking service – no auth (service-to-service)
 app.get('/api/v1/rides/:id', getRoute);
 app.patch('/api/v1/rides/:id/seats', updateRideSeats);
+// app.patch('/api/v1/ridesReqest/:id/seats', updateRideRequestSeats);
 
 app.use('/api/v1/route-matching', authenticateToken ,routeMatchingRoutes);
 

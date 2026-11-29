@@ -7,6 +7,8 @@ import { createBookingSchema } from '../validators/bookingValidator.js';
 
 export async function createBookingController(req, res, next) {
   try {
+
+   
     // 1. Validate the incoming request
     const parsed = createBookingSchema.safeParse(req.body);
 
@@ -22,7 +24,14 @@ export async function createBookingController(req, res, next) {
     }
 
     const passengerId = String(req.user.id);
-    const driverId = String(parsed.data.driverId);
+    const driverId = String(req.body.driverId);
+
+    if ( driverId == null || undefined ) {
+      return res.status(400).json({
+        success: false,
+        message: 'driver id required',
+      });
+    }
 
     // 2. Prevent passengers from booking their own rides
     if (passengerId === driverId) {
@@ -37,18 +46,22 @@ export async function createBookingController(req, res, next) {
       req.user.id,
       parsed.data
     );
+  
 
     // 4. Prepare common booking information
     const bookingData = {
       bookingId: booking.booking_id,
       passengerId: booking.passenger_id,
-      driverId: booking.driver_id,
+      driverId: driverId,
       rideId: booking.ride_id,
       requestedSeats: booking.requested_seats,
       note: booking.note,
       status: booking.status,
       createdAt: booking.created_at,
     };
+   
+
+
 
     // 5. Prepare passenger notification
     const passengerEvent = {
@@ -65,12 +78,14 @@ export async function createBookingController(req, res, next) {
     };
 
     // 6. Prepare driver notification
+
+    
     const driverEvent = {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
 
-      recipientUserId: String(booking.driver_id),
+      recipientUserId: String(driverId),
 
       title: 'New Booking Request',
       body: 'A passenger has requested to join your ride. Review the booking request.',

@@ -2,7 +2,8 @@ import AppError from '../../utils/AppError.js';
 import {
     saveSelectedDriverRoute,
     findMatchingRoutes,
-    findRouteById
+    findRouteById,
+    updateRequestSeats
 } from './routeMatching.repository.js';
 import { randomUUID } from 'node:crypto';
 
@@ -235,4 +236,10 @@ export async function searchRoutes(body) {
         departTo: to.toISOString(),
         maxDistanceMeters
     });
+}
+
+
+
+export async function updateRequestSeatsById(rideId, numberOfSeats) {
+    return updateRequestSeats(rideId, numberOfSeats);
 }

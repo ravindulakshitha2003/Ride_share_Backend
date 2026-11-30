@@ -10,6 +10,7 @@ import {
   getDriverRequestDetailsController,
   getPassengerBookingController,
   listDriverRequestsController,
+  listPassangerRequestsController,
   rejectBookingController,
 } from '../controllers/bookingLifecycleController.js';
 import { driverIdentity, driverOrPassengerIdentity } from '../middleware/driverIdentity.js';
@@ -39,11 +40,12 @@ router.get('/driver/requests/:bookingId', driverIdentity, getDriverRequestDetail
 router.patch('/:bookingId/accept', driverIdentity, acceptBookingController);
 router.patch('/:bookingId/reject', driverIdentity, rejectBookingController);
 router.patch('/:bookingId/complete', driverIdentity, completeBookingController);
+router.get('/bookings/passenger',passengerIdentity,listPassangerRequestsController)
 
 // Passenger or driver can cancel (rules differ - see domain/bookingStatus.js)
 router.patch('/:bookingId/cancel', driverOrPassengerIdentity, cancelBookingController);
 
 // Passenger checks the status of their own booking
-router.get('/:bookingId', passengerIdentity, getPassengerBookingController);
+router.get('/:bookingId', passengerIdentity, listPassangerRequestsController);
 
 export default router;

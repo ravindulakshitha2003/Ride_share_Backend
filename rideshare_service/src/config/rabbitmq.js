@@ -6,17 +6,13 @@ let channel;
 const EXCHANGE = process.env.RABBITMQ_EXCHANGE || 'rideshare.events';
 
 export async function connectRabbitMQ() {
-  connection = await amqp.connect(
-    process.env.RABBITMQ_URL
-  );
+  connection = await amqp.connect(process.env.RABBITMQ_URL);
 
   channel = await connection.createConfirmChannel();
 
-  await channel.assertExchange(
-    EXCHANGE,
-    'topic',
-    { durable: true }
-  );
+  await channel.assertExchange(EXCHANGE, 'topic', {
+    durable: true,
+  });
 
   console.log(`Connected to RabbitMQ (Exchange: ${EXCHANGE})`);
 
@@ -31,7 +27,6 @@ export function getChannel() {
   return channel;
 }
 
-// Publish an event and wait for RabbitMQ confirmation
 export async function publishEvent(routingKey, payload) {
   const channel = getChannel();
 

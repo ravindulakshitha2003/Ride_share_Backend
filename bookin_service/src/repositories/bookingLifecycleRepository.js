@@ -96,6 +96,34 @@ export async function findBookingsForDriver(driverId, { status, rideId, limit, o
   return result.rows;
 }
 
+// list a passenger's booking requests
+
+
+export async function findBookingsForPassenger(passengerId, { limit = 10, offset = 0 } = {}) {
+  const result = await pool.query(
+    `SELECT ${BOOKING_COLUMNS}
+       FROM bookings b
+      WHERE b.passenger_id = $1
+      ORDER BY b.created_at DESC
+      LIMIT $2 OFFSET $3`,
+    [passengerId, limit, offset],
+  );
+
+  return result.rows;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
 /** D2 - one booking with everything. Returns null if it does not exist. */
 export async function findBookingById(bookingId) {
   const result = await pool.query(

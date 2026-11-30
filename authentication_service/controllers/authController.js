@@ -303,6 +303,12 @@ export async function register(req, res, next) {
   }
 }
 
+
+
+
+
+
+
 export async function login(req, res, next) {
   try {
     const { email, password } = req.body ?? {};
@@ -316,11 +322,13 @@ export async function login(req, res, next) {
         message: "Invalid email or password",
       });
     }
-
+    
     const user = await User.findOne({
       email: email.trim().toLowerCase(),
     }).select("+passwordHash");
 
+
+    
     // Account made with Google and no password set yet.
     if (user && !user.passwordHash) {
       return res.status(401).json({
@@ -329,10 +337,14 @@ export async function login(req, res, next) {
       });
     }
 
+   
+    
+
     if (
       !user ||
       !(await bcrypt.compare(password, user.passwordHash))
     ) {
+       console.log("13")
       return res.status(401).json({
         message: "Invalid email or password",
       });

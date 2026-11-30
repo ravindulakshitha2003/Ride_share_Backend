@@ -1,54 +1,66 @@
 // =============================================================================
 // Ride Service client
 //
-// In microservices, each service owns its own data. The RIDE (driver, route,
-// seat count) lives in the Ride Service's database, NOT in bookingdb.
-// So when the booking service needs to know "who is the driver of ride X?"
-// it must ASK the Ride Service over HTTP. This file is the only place that
-// does that, so if the Ride Service changes its URL or JSON shape you only
-// fix it here.
+// The RIDE (driver, route, seat count) lives in the Ride Service's database.
+// The booking service talks to it over HTTP, ONLY through this file.
 //
-// >>> AGREE WITH THE RIDE SERVICE MEMBER <<<
-//   - the endpoint (assumed: GET {RIDE_SERVICE_URL}/api/v1/rides/:rideId)
-//   - the field names (assumed: driverId, totalSeats)
-// and adjust `normaliseRide()` below to match their real response.
+//   GET   {RIDE_SERVICE_URL}/api/v1/rides/:rideId        -> ride details
+//   PATCH {RIDE_SERVICE_URL}/api/v1/rides/:rideId/seats  -> { delta }
 //
-// While the Ride Service is not ready, leave RIDE_SERVICE_URL empty in .env:
-// every ride is then treated as owned by DEV_DRIVER_ID with DEV_RIDE_TOTAL_SEATS.
+// IMPORTANT: updateRideSeats() THROWS when the seat update does not happen.
+// The booking lifecycle runs it INSIDE the DB transaction, so a failure here
+// rolls the whole accept / cancel back (no half-finished state).
+//
+// It never skips silently. If RIDE_SERVICE_URL is empty the request fails with
+// a clear configuration error, unless you explicitly set
+// DEV_SKIP_RIDE_SERVICE=true in .env (local development without Ride Service).
 // =============================================================================
 
 import { HttpError } from '../utils/httpError.js';
 
-const REQUEST_TIMEOUT_MS = 3000; // never let a slow service hang our request
+const REQUEST_TIMEOUT_MS = 5000; // never let a slow service hang our request
+
+/**
+ * Returns the Ride Service base URL, or null ONLY in explicit dev-skip mode.
+ * Throws if it is missing, so a bad .env can never go unnoticed again.
+ */
+function getBaseUrl() {
+  const baseUrl = (process.env.RIDE_SERVICE_URL || '').trim();
+  if (baseUrl) return baseUrl.replace(/\/+$/, '');
+
+  if (process.env.DEV_SKIP_RIDE_SERVICE === 'true') return null;
+
+  console.error('[rideServiceClient] RIDE_SERVICE_URL is empty in .env');
+  throw new HttpError(500, 'RIDE_SERVICE_URL is not configured on the booking service', {
+    code: 'RIDE_SERVICE_NOT_CONFIGURED',
+  });
+}
 
 /**
  * @param {string} rideId
- * @returns {Promise<{ rideId: string, driverId: string, totalSeats: number|null }>}
+ * @returns {Promise<{ rideId: string, driverId: string|null, availableSeats: number|null }>}
  */
 export async function getRideById(rideId) {
-  const baseUrl = process.env.RIDE_SERVICE_URL;
+  const baseUrl = getBaseUrl();
 
-  // ---- Development fallback (no Ride Service running) ----------------------
+  // ---- Development fallback (explicit DEV_SKIP_RIDE_SERVICE=true only) -----
   if (!baseUrl) {
     return {
       rideId,
-      // Must be a UUID because driver_id is a UUID column in your database.
-      // driverId: , <--- i will use another method
-      totalSeats: Number(process.env.DEV_RIDE_TOTAL_SEATS || 4),
+      driverId: null, // unknown in dev mode -> the controller falls back to the request body
+      availableSeats: Number(process.env.DEV_RIDE_TOTAL_SEATS || 4),
     };
   }
 
   // ---- Real call to the Ride Service ----------------------------------------
   let response;
   try {
-    // fetch is built into Node 18+, no extra package needed.
     response = await fetch(`${baseUrl}/api/v1/rides/${encodeURIComponent(rideId)}`, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: { Accept: 'application/json' },
     });
   } catch (error) {
-    // Network error or timeout. 502 = "a service I depend on failed".
-    console.error('Ride Service request failed:', error.message);
+    console.error('[rideServiceClient] GET ride failed:', error.message);
     throw new HttpError(502, 'Ride service is unavailable, please try again', {
       code: 'RIDE_SERVICE_UNAVAILABLE',
     });
@@ -59,7 +71,7 @@ export async function getRideById(rideId) {
   }
 
   if (!response.ok) {
-    console.error('Ride Service returned status', response.status);
+    console.error('[rideServiceClient] GET ride returned status', response.status);
     throw new HttpError(502, 'Ride service is unavailable, please try again', {
       code: 'RIDE_SERVICE_UNAVAILABLE',
     });
@@ -74,7 +86,12 @@ export async function getRideById(rideId) {
 function normaliseRide(rideId, body) {
   const ride = body?.data ?? body;
   const driverId = ride?.driverId ?? ride?.driver_id;
-  const totalSeats = ride?.totalSeats ?? ride?.total_seats ?? ride?.seats ?? ride?.available_seats;
+  const seats =
+    ride?.availableSeats ??
+    ride?.available_seats ??
+    ride?.totalSeats ??
+    ride?.total_seats ??
+    ride?.seats;
 
   if (!driverId) {
     throw new HttpError(502, 'Ride service returned a ride without a driver', {
@@ -85,36 +102,59 @@ function normaliseRide(rideId, body) {
   return {
     rideId,
     driverId: String(driverId).toLowerCase(),
-    // null = "unknown" -> the seat-capacity check on accept is skipped.
-    totalSeats: Number.isFinite(Number(totalSeats)) ? Number(totalSeats) : null,
+    // Seats STILL FREE on the ride (the Ride Service already subtracts every
+    // accepted booking). null = unknown -> the seat-capacity check is skipped.
+    availableSeats: Number.isFinite(Number(seats)) ? Number(seats) : null,
   };
 }
 
 /**
- * Decrement or restore available_seats on a ride.
- * delta = -N (take N seats) or +N (free N seats back)
+ * Change available_seats on a ride.
+ *   delta = -N  -> take N seats      (booking accepted)
+ *   delta = +N  -> give N seats back (confirmed booking cancelled / compensation)
+ *
+ * THROWS if the Ride Service did not apply the change. Callers run this inside
+ * the booking DB transaction so the throw triggers a ROLLBACK.
  */
 export async function updateRideSeats(rideId, delta) {
-  const baseUrl = process.env.RIDE_SERVICE_URL;
+  const baseUrl = getBaseUrl();
+
   if (!baseUrl) {
-    console.warn('[rideServiceClient] RIDE_SERVICE_URL not set – skipping seat update');
+    console.warn('[rideServiceClient] DEV_SKIP_RIDE_SERVICE=true -> seat update skipped');
     return;
   }
+
+  console.log('[rideServiceClient] updateRideSeats called', { rideId, delta });
+
+  let response;
   try {
-    const response = await fetch(
-      `${baseUrl}/api/v1/rides/${encodeURIComponent(rideId)}/seats`,
-      {
-        method: 'PATCH',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ delta }),
-      }
-    );
-    if (!response.ok) {
-      console.error('[rideServiceClient] seat update failed:', response.status);
-    }
-  } catch (err) {
-    // Non-fatal – seat count might be slightly stale but booking is confirmed
-    console.error('[rideServiceClient] seat update error:', err.message);
+    response = await fetch(`${baseUrl}/api/v1/rides/${encodeURIComponent(rideId)}/seats`, {
+      method: 'PATCH',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ delta }),
+    });
+  } catch (error) {
+    console.error('[rideServiceClient] seat update network error:', error.message);
+    throw new HttpError(502, 'Ride service is unavailable, seats were not updated', {
+      code: 'RIDE_SERVICE_UNAVAILABLE',
+    });
   }
+
+  if (response.status === 404) {
+    throw new HttpError(404, 'Ride not found', { code: 'RIDE_NOT_FOUND' });
+  }
+
+  if (response.status === 409) {
+    throw new HttpError(409, 'Not enough seats left on this ride', { code: 'NOT_ENOUGH_SEATS' });
+  }
+
+  if (!response.ok) {
+    console.error('[rideServiceClient] seat update failed, status', response.status);
+    throw new HttpError(502, 'Ride service failed to update seats', {
+      code: 'RIDE_SEAT_UPDATE_FAILED',
+    });
+  }
+
+  console.log('[rideServiceClient] seat update OK for ride', rideId);
 }

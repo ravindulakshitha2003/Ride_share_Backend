@@ -1,83 +1,177 @@
-
 import amqp from 'amqplib';
+
 import { createNotification } from './services/notificationService.js';
 
-const exchange =
-  process.env.RABBITMQ_EXCHANGE || 'rideshare.events';
+const exchange = process.env.RABBITMQ_EXCHANGE || 'rideshare.events';
+const queue = process.env.RABBITMQ_QUEUE || 'notification.events';
 
-const queue =
-  process.env.RABBITMQ_QUEUE || 'notification.events';
-
+// "booking.*" receives booking.created and the four user-notification events.
+// It does NOT match booking.lifecycle.accepted (three routing-key segments).
 const routingPatterns = ['ride.*', 'booking.*'];
 
-// EXISTING VALIDATION - KEEP UNCHANGED
-function isValidEvent(event) {
+// =============================================================================
+// COMMON VALIDATION
+// =============================================================================
 
+function isNonEmptyString(value) {
   return (
-    event &&
-    typeof event.eventId === 'string' &&
-    typeof event.eventType === 'string' &&
-    typeof event.recipientUserId === 'string' &&
-    typeof event.title === 'string'
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.trim() !== 'null' &&
+    value.trim() !== 'undefined'
   );
 }
 
-// ADDITIONAL VALIDATION FOR BOOKING.CREATED
-function isValidBookingEvent(event) {
-
+function isValidEventEnvelope(event) {
   return (
-    event &&
-    typeof event.eventId === 'string' &&
-    event.eventType === 'booking.created' &&
-    event.data &&
+    event !== null &&
+    typeof event === 'object' &&
+    !Array.isArray(event) &&
+    isNonEmptyString(event.eventId) &&
+    isNonEmptyString(event.eventType) &&
+    isNonEmptyString(event.timestamp) &&
+    !Number.isNaN(Date.parse(event.timestamp)) &&
+    event.data !== null &&
     typeof event.data === 'object' &&
-    typeof event.data.bookingId === 'string' &&
-    typeof event.data.passengerId === 'string' &&
-    typeof event.data.recipientUserId === 'string' &&
-    typeof event.data.rideId === 'string' &&
-    typeof event.data.title === 'string'
+    !Array.isArray(event.data)
   );
 }
 
-// SELECT THE CORRECT VALIDATION
-function validateIncomingEvent(event) {
-  if (event?.eventType === 'booking.created') {
-    return isValidBookingEvent(event);
+function isValidBookingData(data) {
+  return (
+    isNonEmptyString(data.bookingId) &&
+    isNonEmptyString(data.rideId) &&
+    isNonEmptyString(data.passengerId) &&
+    isNonEmptyString(data.driverId) &&
+    Number.isInteger(data.requestedSeats) &&
+    data.requestedSeats > 0 &&
+    isNonEmptyString(data.status)
+  );
+}
+
+// =============================================================================
+// BOOKING NOTIFICATION VALIDATION
+//
+// Expected event envelope:
+// {
+//   eventId, eventType, timestamp,
+//   recipientUserId, title, body, data
+// }
+//
+// Both passenger and driver notifications use this same structure.
+// =============================================================================
+
+const BOOKING_NOTIFICATION_TYPES = {
+  'booking.created': {
+    eventType: 'booking.created',
+    expectedStatus: 'PENDING',
+  },
+  'booking.accepted': {
+    eventType: 'booking.accepted',
+    expectedStatus: 'CONFIRMED',
+  },
+  'booking.rejected': {
+    eventType: 'booking.rejected',
+    expectedStatus: 'REJECTED',
+  },
+  'booking.cancelled': {
+    eventType: 'booking.cancelled',
+    expectedStatus: 'CANCELLED',
+  },
+  'booking.completed': {
+    eventType: 'booking.completed',
+    expectedStatus: 'COMPLETED',
+  },
+};
+
+function isValidBookingNotification(event, routingKey) {
+  if (!isValidEventEnvelope(event)) return false;
+
+  const definition = BOOKING_NOTIFICATION_TYPES[routingKey];
+
+  if (!definition || event.eventType !== definition.eventType) {
+    return false;
   }
 
-  return isValidEvent(event);
+  if (!isValidBookingData(event.data)) return false;
+
+  if (
+    !isNonEmptyString(event.recipientUserId) ||
+    !isNonEmptyString(event.title) ||
+    !isNonEmptyString(event.body)
+  ) {
+    return false;
+  }
+
+  const isPassenger = event.recipientUserId === event.data.passengerId;
+  const isDriver = event.recipientUserId === event.data.driverId;
+
+  if (!isPassenger && !isDriver) return false;
+
+  return event.data.status === definition.expectedStatus;
 }
 
-// SELECT NOTIFICATION DATA BASED ON EVENT TYPE
-function getNotificationData(event) {
-  if (event.eventType === 'booking.created') {
+// =============================================================================
+// RIDE REQUEST DOMAIN EVENT VALIDATION
+//
+// Routing key: ride.request
+// This is not a user notification.
+// =============================================================================
+
+function isValidRideRequestEvent(event) {
+  return (
+    isValidEventEnvelope(event) &&
+    event.eventType === 'booking.created' &&
+    isValidBookingData(event.data) &&
+    event.data.status === 'PENDING'
+  );
+}
+
+// =============================================================================
+// EVENT CLASSIFICATION
+// =============================================================================
+
+function validateIncomingEvent(event, routingKey) {
+  if (routingKey === 'ride.request') {
     return {
-      userId: event.data.recipientUserId,
-      type: event.eventType,
-      title: event.data.title,
-      body:
-        event.data.body ||
-        'You have received a new booking request.',
-      data: event.data,
+      valid: isValidRideRequestEvent(event),
+      type: 'domain',
+    };
+  }
+
+  if (Object.prototype.hasOwnProperty.call(BOOKING_NOTIFICATION_TYPES, routingKey)) {
+    return {
+      valid: isValidBookingNotification(event, routingKey),
+      type: 'notification',
     };
   }
 
   return {
+    valid: false,
+    type: 'unknown',
+  };
+}
+
+// =============================================================================
+// BUILD NOTIFICATION DATA
+// =============================================================================
+
+function getNotificationData(event) {
+  return {
     userId: event.recipientUserId,
     type: event.eventType,
     title: event.title,
-    body:
-      event.body ||
-      'You have received a new notification.',
+    body: event.body,
     data: event.data || {},
   };
 }
 
-export async function startEventConsumer() {
-  const connection = await amqp.connect(
-    process.env.RABBITMQ_URL
-  );
+// =============================================================================
+// START RABBITMQ CONSUMER
+// =============================================================================
 
+export async function startEventConsumer() {
+  const connection = await amqp.connect(process.env.RABBITMQ_URL);
   const channel = await connection.createChannel();
 
   await channel.assertExchange(exchange, 'topic', {
@@ -88,74 +182,66 @@ export async function startEventConsumer() {
     durable: true,
   });
 
-  // Listen to events from both Ride and Booking services.
   for (const pattern of routingPatterns) {
     await channel.bindQueue(queue, exchange, pattern);
   }
 
-  channel.prefetch(10);
+  await channel.prefetch(10);
 
   await channel.consume(
     queue,
     async (message) => {
       if (!message) return;
 
+      const routingKey = message.fields.routingKey;
+
       console.log('\n====================================');
-      console.log('📩 MESSAGE RECEIVED FROM RABBITMQ');
-      console.log('====================================');
-
-      console.log(
-        'Routing Key:',
-        message.fields.routingKey
-      );
-
-      console.log(
-        'Raw Message:',
-        message.content.toString('utf8')
-      );
+      console.log('[notification] RabbitMQ message received');
+      console.log('Routing Key:', routingKey);
 
       let event;
 
-      // PARSE AND VALIDATE EVENT
+      // 1. Parse message.
       try {
-        event = JSON.parse(
-          message.content.toString('utf8')
-        );
-
-        console.log('Parsed Event:', event);
-
-        if (!validateIncomingEvent(event)) {
-          console.error(
-            '❌ Invalid notification event:',
-            event
-          );
-
-          channel.nack(message, false, false);
-          return;
-        }
+        event = JSON.parse(message.content.toString('utf8'));
       } catch (error) {
-        console.error(
-          '❌ Invalid event JSON:',
-          error.message
-        );
-
+        console.error('[notification] Invalid event JSON:', error.message);
         channel.nack(message, false, false);
         return;
       }
 
-      // CREATE NOTIFICATION
+      console.log('Event ID:', event.eventId);
+      console.log('Event Type:', event.eventType);
+
+      // 2. Validate message.
+      const validation = validateIncomingEvent(event, routingKey);
+
+      if (!validation.valid) {
+        console.error(
+          '[notification] Invalid event for routing key:',
+          routingKey,
+        );
+        console.dir(event, { depth: null });
+        channel.nack(message, false, false);
+        return;
+      }
+
+      // 3. Domain events are not stored as user notifications.
+      // The ride.request event is acknowledged here because this consumer
+      // only handles notifications. The Ride Service has its own queue.
+      if (validation.type === 'domain') {
+        console.log('[notification] Valid domain event; no notification created.');
+        channel.ack(message);
+        console.log('====================================\n');
+        return;
+      }
+
+      // 4. Store notification.
       try {
         const notificationData = getNotificationData(event);
 
-        if (
-          typeof notificationData.userId !== 'string' ||
-          !notificationData.userId.trim()
-        ) {
-          console.error(
-            '❌ Notification recipient is missing:',
-            event.eventType
-          );
-
+        if (!isNonEmptyString(notificationData.userId)) {
+          console.error('[notification] Recipient is missing.');
           channel.nack(message, false, false);
           return;
         }
@@ -169,67 +255,46 @@ export async function startEventConsumer() {
           data: notificationData.data,
         });
 
-        console.log(
-          '✅ Notification saved:',
-          event.eventId
-        );
+        console.log('[notification] Notification saved successfully');
+        console.log('Recipient:', notificationData.userId);
+        console.log('Title:', notificationData.title);
 
-        console.log(
-          'Routing Key:',
-          message.fields.routingKey
-        );
-
-        // Acknowledge after successful processing.
+        // Acknowledge only after the notification DB write succeeds.
         channel.ack(message);
-
-        console.log('✅ Message acknowledged');
+        console.log('Message acknowledged');
         console.log('====================================\n');
-
       } catch (error) {
         console.error(
-          '❌ Could not save notification:',
-          error.message
+          '[notification] Could not save notification:',
+          error.message,
         );
 
-        // Requeue the message for retry.
+        // Requeue temporary database/processing failures.
         channel.nack(message, false, true);
-
-        console.log('🔄 Message requeued');
+        console.log('Message requeued');
         console.log('====================================\n');
       }
     },
     {
       noAck: false,
-    }
+    },
   );
 
-  console.log(
-    `🚀 Notification Service listening on exchange "${exchange}"`
-  );
-
-  console.log(
-    `📌 Routing patterns: ${routingPatterns.join(', ')}`
-  );
-
-  console.log(
-    `📦 Queue: ${queue}`
-  );
+  console.log(`[notification] Listening on exchange "${exchange}"`);
+  console.log(`[notification] Routing patterns: ${routingPatterns.join(', ')}`);
+  console.log(`[notification] Queue: ${queue}`);
 
   connection.on('error', (error) => {
-    console.error(
-      'RabbitMQ connection error:',
-      error.message
-    );
+    console.error('[notification] RabbitMQ connection error:', error.message);
   });
 
   connection.on('close', () => {
-    console.error('RabbitMQ connection closed');
+    console.error('[notification] RabbitMQ connection closed');
   });
 
   channel.on('error', (error) => {
-    console.error(
-      'RabbitMQ channel error:',
-      error.message
-    );
+    console.error('[notification] RabbitMQ channel error:', error.message);
   });
+
+  return { connection, channel };
 }

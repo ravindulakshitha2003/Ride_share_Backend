@@ -1,19 +1,21 @@
 // =============================================================================
-// Booking lifecycle events -> RabbitMQ
+// Booking lifecycle domain events -> RabbitMQ
 //
-// After a status change is SAVED, we announce it so other services can react:
-//   - Notification Service: push "Your ride request was accepted!" to passenger
-//   - Ride Service:         reduce / restore available seats
+// These are domain events for other microservices, NOT user notifications.
 //
-// Routing keys (topic exchange, same exchange your teammate uses):
-//   booking.created    (teammate)    booking.confirmed   booking.rejected
-//   booking.cancelled                booking.completed
+// Routing keys:
+//   booking.lifecycle.accepted
+//   booking.lifecycle.rejected
+//   booking.lifecycle.cancelled
+//   booking.lifecycle.completed
 //
-// >>> Tell the Notification member: bind their queue with "booking.*" (or
-//     each key above), otherwise they only receive booking.created.
+// The Notification Service binds to "booking.*". Because lifecycle routing
+// keys have three segments, they do not enter the notification queue.
+// Other microservices should bind their own queues to "booking.lifecycle.*"
+// or to the exact lifecycle routing keys they need.
 //
-// The event shape copies your teammate's booking.created event
-// (eventId, eventType, timestamp, data) so consumers handle all events alike.
+// Seat reservation/release is NOT performed by these events.
+// bookingLifecycleService.js already calls the Ride Service synchronously.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
@@ -21,47 +23,47 @@ import { publishEvent } from '../config/rabbitmq.js';
 import { BookingStatus } from '../domain/bookingStatus.js';
 
 const ROUTING_KEY_BY_STATUS = {
-  [BookingStatus.CONFIRMED]: 'booking.confirmed',
-  [BookingStatus.REJECTED]: 'booking.rejected',
-  [BookingStatus.CANCELLED]: 'booking.cancelled',
-  [BookingStatus.COMPLETED]: 'booking.completed',
+  [BookingStatus.CONFIRMED]: 'booking.lifecycle.accepted',
+  [BookingStatus.REJECTED]: 'booking.lifecycle.rejected',
+  [BookingStatus.CANCELLED]: 'booking.lifecycle.cancelled',
+  [BookingStatus.COMPLETED]: 'booking.lifecycle.completed',
 };
 
 /**
- * Publish a status-change event. NEVER throws.
+ * Publishes a lifecycle domain event after the booking DB transaction commits.
  *
- * Why never throw? The status change is already committed to PostgreSQL.
- * If RabbitMQ is down, failing the HTTP request would make the driver think
- * the accept did not work, while it actually did. So we only log the error
- * (same decision your teammate made for booking.created).
+ * This function intentionally does not throw after commit. If RabbitMQ is
+ * unavailable, the booking remains saved and the error is logged.
  *
- * (A production system would use the "transactional outbox" pattern so no
- *  event is ever lost - worth one sentence in your FYP report's
- *  "future work" section.)
+ * For guaranteed delivery, use a transactional outbox in a future improvement.
  */
 export async function publishBookingStatusChanged({
-  booking, // { booking_id, ride_id, passenger_id, driver_id, requested_seats }
+  booking,
   previousStatus,
   newStatus,
-  changedBy, // { id, role }
+  changedBy,
   reason = null,
 }) {
   const routingKey = ROUTING_KEY_BY_STATUS[newStatus];
-  if (!routingKey) return;
+
+  if (!routingKey) {
+    console.warn(`[booking-events] No routing key for status: ${newStatus}`);
+    return;
+  }
 
   const event = {
     eventId: randomUUID(),
     eventType: routingKey,
     timestamp: new Date().toISOString(),
     data: {
-      bookingId: booking.booking_id,
-      rideId: booking.ride_id,
-      passengerId: booking.passenger_id,
-      driverId: booking.driver_id,
+      bookingId: String(booking.booking_id),
+      rideId: String(booking.ride_id),
+      passengerId: String(booking.passenger_id),
+      driverId: String(booking.driver_id),
       requestedSeats: booking.requested_seats,
       previousStatus,
       status: newStatus,
-      changedBy: changedBy.id,
+      changedBy: String(changedBy.id),
       changedByRole: changedBy.role,
       reason,
     },
@@ -69,8 +71,14 @@ export async function publishBookingStatusChanged({
 
   try {
     await publishEvent(routingKey, event);
-    console.log(`Published ${routingKey} for booking ${booking.booking_id}`);
+
+    console.log(
+      `[booking-events] Published ${routingKey} for booking ${booking.booking_id}`,
+    );
   } catch (error) {
-    console.error(`Failed to publish ${routingKey}:`, error.message);
+    console.error(
+      `[booking-events] Failed to publish ${routingKey}:`,
+      error.message,
+    );
   }
 }

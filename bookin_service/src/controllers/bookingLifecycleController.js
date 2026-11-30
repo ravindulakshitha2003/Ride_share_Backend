@@ -1,4 +1,3 @@
-
 import { randomUUID } from 'node:crypto';
 
 import { publishEvent } from '../config/rabbitmq.js';
@@ -136,6 +135,7 @@ export const acceptBookingController = asyncHandler(async (req, res) => {
 
   const booking = await acceptBooking(driverId, bookingId);
 
+  console.log('BOOKING ACCEPTED', booking.bookingId, booking.status);
 
 
   // ---------------------------------------------------------------------------

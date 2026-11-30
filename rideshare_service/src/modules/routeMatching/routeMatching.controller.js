@@ -4,26 +4,14 @@ import {
   searchRoutes,
   getRouteDetails
 } from "./routeMatching.service.js";
-import { sendMessage } from '../../producer/Producter.js';
-import { updateSeatsById } from './routeMatching.repository.js';
+import { updateSeatsById, findRouteById } from './routeMatching.repository.js';
 
 export const publishRoute = asyncHandler(async (req, res) => {
-  const driverId = req.user?.sub || req.user?.id;
-
-  // 1. Save the route and intermediate stops in PostgreSQL
+  // Save the route + stops in PostgreSQL. The 'ride.published' event is written
+  // to the outbox table in the same transaction and sent to RabbitMQ by
+  // outboxWorker.js, so we must NOT publish again here.
   const data = await publishSelectedRoute(req.body, req.user);
 
-  // 2. Publish event to RabbitMQ
-  await sendMessage(
-    'ROUTE_PUBLISHED',
-    'route.published',
-    {
-      route: data,
-      driverId
-    }
-  );
-
-  // 3. Respond to frontend
   return res.status(201).json({
     success: true,
     message: 'Selected driver route published successfully',
@@ -64,28 +52,18 @@ export const updateRideSeats = asyncHandler(async (req, res) => {
   const updated = await updateSeatsById(id, delta);
 
   if (!updated) {
-    return res.status(404).json({ success: false, message: 'Route not found' });
+    // No row updated: either the ride does not exist, or the change is not allowed.
+    const route = await findRouteById(id);
+    if (!route) {
+      return res.status(404).json({ success: false, message: 'Route not found' });
+    }
+    return res.status(409).json({
+      success: false,
+      message: `Seat change not allowed (available: ${route.available_seats}, delta: ${delta})`
+    });
   }
 
-  return res.status(200).json({ success: true, data: updated });
-});
-
-
-
-
-export const updateRideReuestSeats = asyncHandler(async (req, res) => {
-  const { id } = req.params;
-  const delta = Number(req.body?.delta);
-
-  if (!Number.isInteger(delta) || delta === 0) {
-    return res.status(400).json({ success: false, message: 'delta must be a non-zero integer' });
-  }
-
-  const updated = await updateSeatsById(id, delta);
-
-  if (!updated) {
-    return res.status(404).json({ success: false, message: 'Route not found' });
-  }
+  console.log(`[ride-service] seats updated for ${id}: delta ${delta} -> available ${updated.available_seats}`);
 
   return res.status(200).json({ success: true, data: updated });
 });

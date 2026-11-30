@@ -10,10 +10,17 @@
 //   4. Ask the state machine if the move is legal (status rules)
 //   5. Run any extra check (e.g. seats for ACCEPT)
 //   6. UPDATE the status + INSERT a history row
-//   7. COMMIT  (all or nothing)
-//   8. Publish a RabbitMQ event (only after the commit succeeded)
+//   7. SYNC THE RIDE SERVICE (seat update)  <-- part of the transaction:
+//        if it fails -> ROLLBACK, the booking keeps its old status
+//   8. COMMIT
+//        if COMMIT itself fails after the seats were changed -> the seat
+//        change is UNDONE (compensation call to the Ride Service)
+//   9. Publish a RabbitMQ event (only after everything succeeded)
 //
-// accept / reject / cancel / complete are then tiny wrappers around it.
+// Two databases (booking DB + ride DB) cannot share one real SQL transaction,
+// so steps 7-8 are the standard "reserve, then commit, else compensate"
+// approach: the booking change and the seat change either BOTH happen or
+// NEITHER happens.
 // =============================================================================
 
 import { pool } from '../config/db.js';
@@ -76,13 +83,27 @@ async function loadBookingView(bookingId, actor) {
 }
 
 // -----------------------------------------------------------------------------
-// The generic status-change recipe (steps 1-8 above)
+// The generic status-change recipe
+//
+// extraCheck(client, lockedBooking)  - optional validation inside the transaction
+// syncRide(lockedBooking)            - optional. Calls the Ride Service (seat
+//                                      update). Must THROW on failure. May return
+//                                      an async "undo" function; it is called if
+//                                      the DB COMMIT fails afterwards.
 // -----------------------------------------------------------------------------
-async function changeBookingStatus({ bookingId, actor, action, reason = null, extraCheck }) {
+async function changeBookingStatus({
+  bookingId,
+  actor,
+  action,
+  reason = null,
+  extraCheck,
+  syncRide,
+}) {
   const client = await pool.connect(); // one dedicated DB connection for the transaction
   let lockedBooking;
   let previousStatus;
   let newStatus;
+  let undoRideSync = null;
 
   try {
     await client.query('BEGIN'); // ---- step 1
@@ -125,10 +146,36 @@ async function changeBookingStatus({ bookingId, actor, action, reason = null, ex
       reason,
     });
 
-    await client.query('COMMIT'); // ---- step 7
+    // ---- step 7: seat update in the Ride Service.
+    // If this throws, the catch block below ROLLS BACK steps 6 (status + history),
+    // so the booking is NOT accepted / cancelled.
+    if (syncRide) {
+      undoRideSync = (await syncRide(lockedBooking)) || null;
+    }
+
+    await client.query('COMMIT'); // ---- step 8
   } catch (error) {
     // Anything failed -> undo every change made in this transaction.
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('[lifecycle] ROLLBACK failed:', rollbackError.message);
+    }
+
+    // The Ride Service already changed the seats but the DB did not commit:
+    // put the seats back so both services stay consistent.
+    if (undoRideSync) {
+      try {
+        await undoRideSync();
+        console.warn(`[lifecycle] seats restored after failed commit (booking ${bookingId})`);
+      } catch (undoError) {
+        console.error(
+          `[lifecycle] CRITICAL: seats are OUT OF SYNC for booking ${bookingId}:`,
+          undoError.message,
+        );
+      }
+    }
+
     throw error;
   } finally {
     // ALWAYS give the connection back to the pool, or the server will
@@ -136,7 +183,7 @@ async function changeBookingStatus({ bookingId, actor, action, reason = null, ex
     client.release();
   }
 
-  // ---- step 8 (outside the transaction: the data is safely saved now)
+  // ---- step 9 (outside the transaction: the data is safely saved now)
   await publishBookingStatusChanged({
     booking: lockedBooking,
     previousStatus,
@@ -171,34 +218,38 @@ export async function getPassengerBookingDetails(passengerId, bookingId) {
 
 /**
  * Driver ACCEPTS a pending request.
- * Extra rule: the ride must still have enough free seats.
+ *
+ *  - read-only look at the ride BEFORE the transaction (quick seat pre-check)
+ *  - inside the transaction: status change + history + SEAT UPDATE (-N)
+ *  - seat update fails  -> everything rolls back, booking stays PENDING
  */
 export async function acceptBooking(driverId, bookingId) {
-  // Ask the Ride Service for the seat count BEFORE opening the transaction.
-  // Rule of thumb: never make slow network calls while holding DB locks.
-  // We first need the ride id, so do a quick unlocked read.
   const row = await findBookingById(bookingId);
 
-  
   if (!row || row.driver_id !== driverId) {
     throw new HttpError(404, 'Booking not found', { code: 'BOOKING_NOT_FOUND' });
   }
 
-  
   const ride = await getRideById(row.ride_id);
 
-  const result = await changeBookingStatus({
+  return changeBookingStatus({
     bookingId,
     actor: { id: driverId, role: ActorRole.DRIVER },
     action: BookingAction.ACCEPT,
 
     // Runs INSIDE the transaction, after the booking row is locked.
     extraCheck: async (client, booking) => {
-      if (ride.totalSeats === null) return; // Ride Service gave no seat info -> skip
+      if (ride.availableSeats === null) return; // Ride Service gave no seat info -> skip
 
       await lockRide(client, booking.ride_id); // one accept per ride at a time
-      const alreadyTaken = await sumConfirmedSeats(client, booking.ride_id);
-      const seatsLeft = ride.totalSeats - alreadyTaken;
+
+      // With a real Ride Service, available_seats is ALREADY reduced by earlier
+      // accepts, so do not subtract them again. Only count confirmed bookings
+      // ourselves in dev mode (no Ride Service, availableSeats = total seats).
+      const alreadyTaken = process.env.RIDE_SERVICE_URL
+        ? 0
+        : await sumConfirmedSeats(client, booking.ride_id);
+      const seatsLeft = ride.availableSeats - alreadyTaken;
 
       if (booking.requested_seats > seatsLeft) {
         throw new HttpError(
@@ -208,17 +259,17 @@ export async function acceptBooking(driverId, bookingId) {
         );
       }
     },
+
+    // Runs INSIDE the transaction, before COMMIT.
+    syncRide: async (booking) => {
+      await updateRideSeats(booking.ride_id, -booking.requested_seats); // throws on failure
+      // undo = give the seats back if the DB commit fails afterwards
+      return () => updateRideSeats(booking.ride_id, +booking.requested_seats);
+    },
   });
-
-  
-
-  // After successful commit: decrement available_seats in rideshare service
-  await updateRideSeats(row.ride_id, -row.requested_seats);
-
-  return result;
 }
 
-/** Driver REJECTS a pending request (reason is optional). */
+/** Driver REJECTS a pending request (reason is optional). No seats involved. */
 export async function rejectBooking(driverId, bookingId, reason) {
   return changeBookingStatus({
     bookingId,
@@ -228,25 +279,27 @@ export async function rejectBooking(driverId, bookingId, reason) {
   });
 }
 
-/** Passenger OR driver CANCELS. The state machine decides what each may do. */
+/**
+ * Passenger OR driver CANCELS. The state machine decides what each may do.
+ *
+ * If the booking was CONFIRMED its seats were taken on accept, so they are
+ * given back (+N) INSIDE the transaction. If that fails, the cancel fails too.
+ */
 export async function cancelBooking(actor, bookingId, reason) {
-  // If the booking was CONFIRMED, we need to restore seats
-  const row = await findBookingById(bookingId);
-  const wasConfirmed = row?.status === 'CONFIRMED';
-
-  const result = await changeBookingStatus({
+  return changeBookingStatus({
     bookingId,
     actor,
     action: BookingAction.CANCEL,
     reason,
+
+    syncRide: async (booking) => {
+      // booking is the locked row as it was BEFORE this change.
+      if (booking.status !== BookingStatus.CONFIRMED) return null; // nothing to restore
+
+      await updateRideSeats(booking.ride_id, +booking.requested_seats); // throws on failure
+      return () => updateRideSeats(booking.ride_id, -booking.requested_seats);
+    },
   });
-
-  // Restore seats only if the booking was confirmed (seats were decremented on accept)
-  if (wasConfirmed && row?.ride_id) {
-    await updateRideSeats(row.ride_id, +row.requested_seats);
-  }
-
-  return result;
 }
 
 /** Driver marks a CONFIRMED booking as COMPLETED (trip done). */

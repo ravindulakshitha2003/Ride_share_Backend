@@ -1,8 +1,8 @@
-
 import { randomUUID } from 'node:crypto';
 
 import { publishEvent } from '../config/rabbitmq.js';
 import { createBooking } from '../services/bookingService.js';
+import { getRideById } from '../clients/rideServiceClient.js';
 import { createBookingSchema } from '../validators/bookingValidator.js';
 
 export async function createBookingController(req, res, next) {
@@ -24,16 +24,21 @@ export async function createBookingController(req, res, next) {
     }
 
     const passengerId = String(req.user.id);
-    const driverId = String(req.body.driverId);
 
-    if ( driverId == null || undefined ) {
+    // 2. Ask the Ride Service who drives this ride (never trust the client)
+    const ride = await getRideById(parsed.data.rideId);
+
+    const driverId =
+      ride.driverId ?? (req.body.driverId ? String(req.body.driverId).toLowerCase() : null);
+
+    if (!driverId) {
       return res.status(400).json({
         success: false,
         message: 'driver id required',
       });
     }
 
-    // 2. Prevent passengers from booking their own rides
+    // 3. Prevent passengers from booking their own rides
     if (passengerId === driverId) {
       return res.status(400).json({
         success: false,
@@ -41,11 +46,17 @@ export async function createBookingController(req, res, next) {
       });
     }
 
-    // set the paylord with driverID
+    // 4. Make sure the ride still has enough free seats
+    if (ride.availableSeats !== null && parsed.data.requestedSeats > ride.availableSeats) {
+      return res.status(409).json({
+        success: false,
+        message: `Only ${ride.availableSeats} seat(s) available on this ride.`,
+      });
+    }
 
-      parsed.data.driverId=driverId;
+    parsed.data.driverId = driverId;
 
-    // 3. Create booking in PostgreSQL
+    // 5. Create booking in PostgreSQL
     const booking = await createBooking(
       req.user.id,
       parsed.data

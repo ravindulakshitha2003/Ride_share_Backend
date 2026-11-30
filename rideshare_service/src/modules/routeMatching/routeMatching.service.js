@@ -240,7 +240,6 @@ export async function searchRoutes(body) {
 
 
 
-export async function updateRequestSeatsById(rideId,numberOfSeats) {
-   const update = await updateRequestSeats(rideId,numberOfSeats);
-   
+export async function updateRequestSeatsById(rideId, numberOfSeats) {
+    return updateRequestSeats(rideId, numberOfSeats);
 }

@@ -231,14 +231,20 @@ export async function findRouteById(routeId) {
 }
 
 export async function updateSeatsById(routeId, delta) {
+  // The WHERE clause makes this safe: if the change would push available_seats
+  // below 0 (or above 20) NO row is updated and null is returned, so the caller
+  // can answer 409 instead of silently clamping.
   const result = await pool.query(
     `UPDATE driver_routes
-        SET available_seats = GREATEST(0, available_seats + $2),
+        SET available_seats = available_seats + $2,
+            no_of_bookings = GREATEST(0, COALESCE(no_of_bookings, 0) - $2),
             updated_at = NOW()
       WHERE route_id = $1
-      RETURNING route_id, available_seats, status`,
+        AND available_seats + $2 BETWEEN 0 AND 20
+      RETURNING route_id, available_seats, no_of_bookings, status`,
     [routeId, delta]
   );
+
   return result.rows[0] || null;
 }
 

@@ -12,6 +12,8 @@ import {
   rejectBooking,
 } from '../services/bookingLifecycleService.js';
 
+import { findBookingsForPassenger } from '../repositories/bookingLifecycleRepository.js';
+
 import {
   bookingIdParamSchema,
   driverListQuerySchema,
@@ -26,30 +28,150 @@ import {
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 
+// =============================================================================
+// BOOKING DATA FOR NOTIFICATIONS
+// =============================================================================
+
+function toBookingEventData(booking) {
+  return {
+    bookingId: String(booking.bookingId),
+    rideId: String(booking.rideId),
+    passengerId: String(booking.passengerId),
+    driverId: String(booking.driverId),
+    requestedSeats: booking.requestedSeats,
+    note: booking.note ?? null,
+    status: booking.status,
+    passengerJourney: booking.passengerJourney ?? null,
+    pickup: booking.pickup ?? null,
+    dropoff: booking.dropoff ?? null,
+    detour: booking.detour ?? null,
+    rejectReason: booking.rejectReason ?? null,
+    cancelReason: booking.cancelReason ?? null,
+    cancelledBy: booking.cancelledBy ?? null,
+    createdAt: booking.createdAt ?? null,
+    respondedAt: booking.respondedAt ?? null,
+    completedAt: booking.completedAt ?? null,
+    updatedAt: booking.updatedAt ?? null,
+    allowedActions: booking.allowedActions ?? [],
+  };
+}
 
 // =============================================================================
-// COMMON EVENT PUBLISHER
+// NOTIFICATION DEFINITIONS
 // =============================================================================
 
-async function publishBookingEvents(events) {
+const NOTIFICATION_BY_ACTION = {
+  accepted: {
+    routingKey: 'booking.accepted',
+    eventType: 'booking.accepted',
+    passenger: {
+      title: 'Booking Accepted',
+      body: 'Good news! The driver has accepted your booking request.',
+    },
+    driver: {
+      title: 'Booking Successfully Accepted',
+      body: 'You have successfully accepted a passenger booking request.',
+    },
+  },
+
+  rejected: {
+    routingKey: 'booking.rejected',
+    eventType: 'booking.rejected',
+    passenger: {
+      title: 'Booking Rejected',
+      body: 'The driver has rejected your booking request.',
+    },
+    driver: {
+      title: 'Booking Rejected',
+      body: 'You have rejected a passenger booking request.',
+    },
+  },
+
+  cancelled: {
+    routingKey: 'booking.cancelled',
+    eventType: 'booking.cancelled',
+    passenger: {
+      title: 'Booking Cancelled',
+      body: 'This booking has been cancelled.',
+    },
+    driver: {
+      title: 'Booking Cancelled',
+      body: 'This booking has been cancelled.',
+    },
+  },
+
+  completed: {
+    routingKey: 'booking.completed',
+    eventType: 'booking.completed',
+    passenger: {
+      title: 'Ride Completed',
+      body: 'Your ride has been marked as completed.',
+    },
+    driver: {
+      title: 'Ride Completed',
+      body: 'You have successfully marked this ride as completed.',
+    },
+  },
+};
+
+// =============================================================================
+// COMMON NOTIFICATION PUBLISHER
+//
+// These are user notification events. Domain lifecycle events are published
+// separately by bookingEvents.js from bookingLifecycleService.js.
+// =============================================================================
+
+async function publishBookingNotifications(booking, action) {
+  const notification = NOTIFICATION_BY_ACTION[action];
+
+  if (!notification) {
+    console.warn(`[notifications] No notification definition for: ${action}`);
+    return;
+  }
+
+  const data = toBookingEventData(booking);
+  const timestamp = new Date().toISOString();
+
+  const recipients = [
+    {
+      recipientUserId: data.passengerId,
+      content: notification.passenger,
+    },
+    {
+      recipientUserId: data.driverId,
+      content: notification.driver,
+    },
+  ];
+
   const results = await Promise.allSettled(
-    events.map(async (event) => {
-      await publishEvent(event.routingKey, event.payload);
+    recipients.map(async ({ recipientUserId, content }) => {
+      const event = {
+        eventId: randomUUID(),
+        eventType: notification.eventType,
+        timestamp,
+        recipientUserId,
+        title: content.title,
+        body: content.body,
+        data,
+      };
 
-      console.log(`Successfully published: ${event.name}`);
-    })
+      await publishEvent(notification.routingKey, event);
+
+      console.log(
+        `[notifications] Published ${notification.routingKey} for booking ${data.bookingId} to ${recipientUserId}`,
+      );
+    }),
   );
 
   results.forEach((result, index) => {
     if (result.status === 'rejected') {
       console.error(
-        `Failed to publish ${events[index].name}:`,
-        result.reason?.message || result.reason
+        `[notifications] Failed to publish ${notification.routingKey} for recipient ${recipients[index].recipientUserId}:`,
+        result.reason?.message || result.reason,
       );
     }
   });
 }
-
 
 // =============================================================================
 // GET /api/v1/bookings/driver/requests
@@ -57,10 +179,9 @@ async function publishBookingEvents(events) {
 
 export const listDriverRequestsController = asyncHandler(async (req, res) => {
   const query = validate(driverListQuerySchema, req.query);
-
   const bookings = await listDriverBookings(req.user.id, query);
 
-  res.json({
+  return res.json({
     success: true,
     data: bookings,
     pagination: {
@@ -71,22 +192,19 @@ export const listDriverRequestsController = asyncHandler(async (req, res) => {
   });
 });
 
-
 // =============================================================================
 // GET /api/v1/bookings/driver/requests/:bookingId
 // =============================================================================
 
 export const getDriverRequestDetailsController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
-
   const booking = await getDriverBookingDetails(req.user.id, bookingId);
 
-  res.json({
+  return res.json({
     success: true,
     data: booking,
   });
 });
-
 
 // =============================================================================
 // GET /api/v1/bookings/:bookingId
@@ -94,194 +212,60 @@ export const getDriverRequestDetailsController = asyncHandler(async (req, res) =
 
 export const getPassengerBookingController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
-
   const booking = await getPassengerBookingDetails(req.user.id, bookingId);
 
-  res.json({
+  return res.json({
     success: true,
     data: booking,
   });
 });
 
 
+// ✅✅✅✅✅✅✅✅✅✅✅
+
+// =============================================================================
+// GET /api/v1/bookings/passenger
+// =============================================================================
+
+export const listPassangerRequestsController = asyncHandler(async (req, res) => {
+ 
+  const bookings = await findBookingsForPassenger(req.user.id);
+
+  return res.json({
+    success: true,
+    data: bookings,
+    pagination: {
+      count: bookings.length,
+    },
+  });
+});
+
+
+
+
+
+
 // =============================================================================
 // PATCH /api/v1/bookings/:bookingId/accept
-//
-// 1. Passenger notification
-// 2. Driver notification
-// 3. Other microservices lifecycle event
 // =============================================================================
 
 export const acceptBookingController = asyncHandler(async (req, res) => {
-
-  // ---------------------------------------------------------------------------
-  // STEP 1: Validate booking ID
-  // ---------------------------------------------------------------------------
-
   const { bookingId } = validate(bookingIdParamSchema, req.params);
-
-  // ---------------------------------------------------------------------------
-  // STEP 2: Get authenticated driver ID
-  // ---------------------------------------------------------------------------
-
   const driverId = String(req.user.id);
 
-  // ---------------------------------------------------------------------------
-  // STEP 3: Accept booking
-  //
-  // This service returns a camelCase booking object.
-  // Do not use PostgreSQL snake_case property names here.
-  // ---------------------------------------------------------------------------
-
+  // The lifecycle service commits the booking and synchronously reserves seats.
+  // It then publishes the domain event through bookingEvents.js.
   const booking = await acceptBooking(driverId, bookingId);
 
-  console.log('BOOKING ACCEPTED', booking.bookingId, booking.status);
-
-
-  // ---------------------------------------------------------------------------
-  // STEP 4: Prepare common booking data
-  // ---------------------------------------------------------------------------
-
-  const bookingData = {
-    bookingId: booking.bookingId,
-    rideId: booking.rideId,
-
-    passengerId: String(booking.passengerId),
-    driverId: String(booking.driverId ?? driverId),
-
-    requestedSeats: booking.requestedSeats,
-
-    note: booking.note ?? null,
-
-    status: booking.status,
-
-    // Passenger journey information
-    passengerJourney: booking.passengerJourney,
-
-    // Matched pickup and dropoff information
-    pickup: booking.pickup,
-    dropoff: booking.dropoff,
-
-    // Driver route detour information
-    detour: booking.detour,
-
-    // Booking lifecycle information
-    rejectReason: booking.rejectReason ?? null,
-    cancelReason: booking.cancelReason ?? null,
-    cancelledBy: booking.cancelledBy ?? null,
-
-    createdAt: booking.createdAt,
-    respondedAt: booking.respondedAt,
-    completedAt: booking.completedAt ?? null,
-    updatedAt: booking.updatedAt,
-
-    // Available booking actions
-    allowedActions: booking.allowedActions ?? [],
-  };
-
-  // ---------------------------------------------------------------------------
-  // STEP 5: Common event timestamp
-  // ---------------------------------------------------------------------------
-
-  const eventTimestamp = new Date().toISOString();
-
-  // ---------------------------------------------------------------------------
-  // EVENT 1: Passenger notification
-  // ---------------------------------------------------------------------------
-
-  const passengerEvent = {
-    eventId: randomUUID(),
-
-    eventType: 'booking.accepted',
-
-    timestamp: eventTimestamp,
-
-    recipientUserId: bookingData.passengerId,
-
-    title: 'Booking Accepted',
-
-    body: 'Good news! The driver has accepted your booking request.',
-
-    data: bookingData,
-  };
-
-  // ---------------------------------------------------------------------------
-  // EVENT 2: Driver notification
-  // ---------------------------------------------------------------------------
-
-  const driverEvent = {
-    eventId: randomUUID(),
-
-    eventType: 'booking.accepted',
-
-    timestamp: eventTimestamp,
-
-    recipientUserId: bookingData.driverId,
-
-    title: 'Booking Successfully Accepted',
-
-    body: 'You have successfully accepted a passenger booking request.',
-
-    data: {
-      ...bookingData,
-      title: 'ACCEPTED',
-    },
-  };
-
-  // --------------------------------------------------
-  // -------------------------
-  // EVENT 3: Other microservices
-  //
-  // This is a domain event, not a user notification.
-  // ---------------------------------------------------------------------------
-
-  const bookingAcceptedEvent = {
-    eventId: randomUUID(),
-
-    eventType: 'booking.accepted',
-
-    timestamp: eventTimestamp,
-
-    data: bookingData,
-  };
-
-  // ---------------------------------------------------------------------------
-  // STEP 6: Publish all three events
-  // ---------------------------------------------------------------------------
-
-  const events = [
-    {
-      routingKey: 'booking.accepted',
-      payload: passengerEvent,
-      name: 'Passenger acceptance notification',
-    },
-
-    {
-      routingKey: 'booking.accepted',
-      payload: driverEvent,
-      name: 'Driver acceptance notification',
-    },
-
-    {
-      routingKey: 'booking.lifecycle.accepted',
-      payload: bookingAcceptedEvent,
-      name: 'Booking accepted domain event',
-    },
-  ];
-
-  await publishBookingEvents(events);
-
-  // ---------------------------------------------------------------------------
-  // STEP 7: Return response
-  // ---------------------------------------------------------------------------
+  // Publish passenger + driver notification events.
+  await publishBookingNotifications(booking, 'accepted');
 
   return res.json({
     success: true,
     message: 'Booking accepted successfully',
-    data: bookingData,
+    data: booking,
   });
 });
-
 
 // =============================================================================
 // PATCH /api/v1/bookings/:bookingId/reject
@@ -289,22 +273,22 @@ export const acceptBookingController = asyncHandler(async (req, res) => {
 
 export const rejectBookingController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
-
   const { reason } = validate(reasonBodySchema, req.body);
 
   const booking = await rejectBooking(
-    req.user.id,
+    String(req.user.id),
     bookingId,
-    reason ?? null
+    reason ?? null,
   );
 
-  res.json({
+  await publishBookingNotifications(booking, 'rejected');
+
+  return res.json({
     success: true,
     message: 'Booking rejected',
     data: booking,
   });
 });
-
 
 // =============================================================================
 // PATCH /api/v1/bookings/:bookingId/cancel
@@ -312,22 +296,24 @@ export const rejectBookingController = asyncHandler(async (req, res) => {
 
 export const cancelBookingController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
-
   const { reason } = validate(reasonBodySchema, req.body);
 
+  // The lifecycle service releases seats synchronously only if the booking
+  // was CONFIRMED before cancellation.
   const booking = await cancelBooking(
     req.user,
     bookingId,
-    reason ?? null
+    reason ?? null,
   );
 
-  res.json({
+  await publishBookingNotifications(booking, 'cancelled');
+
+  return res.json({
     success: true,
     message: 'Booking cancelled',
     data: booking,
   });
 });
-
 
 // =============================================================================
 // PATCH /api/v1/bookings/:bookingId/complete
@@ -336,9 +322,12 @@ export const cancelBookingController = asyncHandler(async (req, res) => {
 export const completeBookingController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
 
-  const booking = await completeBooking(req.user.id, bookingId);
+  const booking = await completeBooking(String(req.user.id), bookingId);
 
-  res.json({
+  // Completing a booking does not release seats.
+  await publishBookingNotifications(booking, 'completed');
+
+  return res.json({
     success: true,
     message: 'Booking completed',
     data: booking,

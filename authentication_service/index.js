@@ -12,7 +12,7 @@ import driverRoutes from "./routes/driverRoute.js";
 
 import { getMe } from "./controllers/authController.js";
 import { verifyToken } from "./middleware/authMiddleware.js";
-
+import reviewRoutes from './routes/reviewRoute.js';
 
 const app = express();
 

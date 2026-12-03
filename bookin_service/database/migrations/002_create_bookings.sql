@@ -1,4 +1,5 @@
-CREATE DATABASE Bookingdb;
+-- Run this file while connected to the "bookingdb" database.
+-- The database itself is created once (see database/README.md), not here.
 
 CREATE TABLE IF NOT EXISTS bookings (
     booking_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

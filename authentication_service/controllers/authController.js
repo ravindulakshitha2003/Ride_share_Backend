@@ -625,6 +625,12 @@ export async function updateMyAccount(req, res, next) {
     return res.status(200).json({
       message: "Profile updated successfully",
       user: publicUser(user),
+      // Fresh login token with the updated name (and current role).
+      // Other services (e.g. the ride service) read the user's name from
+      // the token, so without this a renamed user would keep publishing
+      // rides under the old name until they log in again.
+      // The app should save this token in place of the old one.
+      token: createToken(user),
     });
 
   } catch (error) {

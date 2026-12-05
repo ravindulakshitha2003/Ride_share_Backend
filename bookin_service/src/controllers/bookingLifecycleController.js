@@ -20,6 +20,7 @@ import {
   reasonBodySchema,
   validate,
 } from '../validators/bookingLifecycleValidator.js';
+import { getRideProfiles } from '../services/rideProfilesService.js';
 
 // =============================================================================
 // COMMON ASYNC HANDLER
@@ -331,5 +332,33 @@ export const completeBookingController = asyncHandler(async (req, res) => {
     success: true,
     message: 'Booking completed',
     data: booking,
+  });
+});
+
+// =============================================================================
+// GET /api/v1/bookings/ride/:rideId/profiles
+// Get driver and confirmed passenger profiles for a ride.
+// =============================================================================
+
+export const getRideProfilesController = asyncHandler(async (req, res) => {
+  const { rideId } = req.params;
+  const driverId = String(req.user.id);
+
+  if (!rideId || !String(rideId).trim()) {
+    return res.status(400).json({
+      success: false,
+      message: 'rideId is required',
+    });
+  }
+
+  const profiles = await getRideProfiles(
+    String(rideId).trim(),
+    driverId,
+    req.headers.authorization,
+  );
+
+  return res.json({
+    success: true,
+    data: profiles,
   });
 });

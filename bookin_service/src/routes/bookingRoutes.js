@@ -14,6 +14,9 @@ import {
   rejectBookingController,
 } from '../controllers/bookingLifecycleController.js';
 import { driverIdentity, driverOrPassengerIdentity } from '../middleware/driverIdentity.js';
+import {
+  getRideProfilesController,
+} from '../controllers/bookingLifecycleController.js';
 
 const router = Router();
 
@@ -47,5 +50,15 @@ router.patch('/:bookingId/cancel', driverOrPassengerIdentity, cancelBookingContr
 
 // Passenger checks the status of their own booking
 router.get('/:bookingId', passengerIdentity, listPassangerRequestsController);
+
+
+
+
+
+router.get(
+  '/ride/:rideId/profiles',
+  authenticate,
+  getRideProfilesController,
+);
 
 export default router;

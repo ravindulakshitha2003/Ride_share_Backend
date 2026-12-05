@@ -14,6 +14,8 @@ import {
   resetTokenMatches,
 } from "../utils/authTokens.js";
 
+import { timingSafeEqual } from 'node:crypto';
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // The app sends "code"; older clients (Postman) may send "otp". Accept both.
@@ -384,6 +386,68 @@ export async function getMe(req, res, next) {
     next(error);
   }
 }
+
+// =============================================================================
+// POST /api/v1/users/profiles/batch
+// Retrieve multiple user profiles for the Booking Service.
+// =============================================================================
+
+
+
+export async function getBatchUserProfiles(req, res, next) {
+  try {
+    const { userIds } = req.body ?? {};
+
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'userIds must be a non-empty array',
+      });
+    }
+
+    if (userIds.length > 50) {
+      return res.status(400).json({
+        success: false,
+        message: 'Maximum 50 user IDs allowed',
+      });
+    }
+
+    const validObjectId = /^[a-fA-F0-9]{24}$/;
+
+    if (
+      userIds.some(
+        (id) => typeof id !== 'string' || !validObjectId.test(id),
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid user ID format',
+      });
+    }
+
+    const uniqueIds = [...new Set(userIds)];
+
+    const users = await User.find({
+      _id: { $in: uniqueIds },
+    });
+
+    const profiles = users.map((user) => publicUser(user));
+
+    return res.status(200).json({
+      success: true,
+      data: profiles,
+      count: profiles.length,
+      missingUserIds: uniqueIds.filter(
+        (id) => !profiles.some((profile) => profile.id === id),
+      ),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+
 
 export async function deleteMyAccount(req, res, next) {
   try {

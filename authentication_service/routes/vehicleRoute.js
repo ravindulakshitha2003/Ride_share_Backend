@@ -10,6 +10,12 @@ import {
 
 } from "../controllers/vehicleController.js";
 
+// Developer 03: single vehicle details + document links
+import {
+  getMyVehicleById,
+  getMyVehicleDocumentLink,
+} from "../controllers/vehicleDetailsController.js";
+
 import {
   verifyToken,
   allowRoles,
@@ -38,7 +44,19 @@ router.post(
 );
 
 // Get all vehicles belonging to the logged-in driver.
+// Optional: ?type=lorry (or car, van, suv, other) returns only that type.
 router.get("/me", getMyVehicles);
+
+// ---- Developer 03: vehicle / lorry details ----
+// These MUST stay below "/me". Express checks routes from top to bottom,
+// so if "/:id" came first, "me" would be treated as a vehicle ID.
+
+// Short-lived link to one private lorry document
+// (documentType = crBook | revenueLicence | insuranceCertificate).
+router.get("/:id/documents/:documentType", getMyVehicleDocumentLink);
+
+// One vehicle of the logged-in driver, with full lorry details.
+router.get("/:id", getMyVehicleById);
 
 //Update an existing vehicle.
 router.put("/:id",  upload.single("vehiclePhoto"), updateMyVehicle);

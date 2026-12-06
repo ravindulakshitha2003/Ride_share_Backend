@@ -1,0 +1,752 @@
+{
+  "info": {
+    "_postman_id": "578319a9-04f0-4c70-b283-133726bf7064",
+    "name": "Share-Ride - Lorry Details (Developer 03)",
+    "description": "Tests for the lorry details APIs in authentication_service.\n\nBefore running: fill the collection variables (emails/passwords of two drivers who EACH have at least one registered lorry, driver A also needs a car, plus a passenger). Run the folders top to bottom - later requests use IDs saved by earlier ones.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "driverEmail",
+      "value": ""
+    },
+    {
+      "key": "driverPassword",
+      "value": ""
+    },
+    {
+      "key": "otherDriverEmail",
+      "value": ""
+    },
+    {
+      "key": "otherDriverPassword",
+      "value": ""
+    },
+    {
+      "key": "passengerEmail",
+      "value": ""
+    },
+    {
+      "key": "passengerPassword",
+      "value": ""
+    },
+    {
+      "key": "driverToken",
+      "value": ""
+    },
+    {
+      "key": "otherDriverToken",
+      "value": ""
+    },
+    {
+      "key": "passengerToken",
+      "value": ""
+    },
+    {
+      "key": "lorryId",
+      "value": ""
+    },
+    {
+      "key": "carId",
+      "value": ""
+    },
+    {
+      "key": "otherLorryId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Setup - log in",
+      "description": "",
+      "item": [
+        {
+          "name": "Login - Driver A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{driverPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Saves the login token for the next requests",
+                  "pm.test(\"login works (200)\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(body.token).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"driverToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Driver B (other driver)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{otherDriverEmail}}\",\n  \"password\": \"{{otherDriverPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Saves the login token for the next requests",
+                  "pm.test(\"login works (200)\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(body.token).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"otherDriverToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Passenger",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{passengerEmail}}\",\n  \"password\": \"{{passengerPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Saves the login token for the next requests",
+                  "pm.test(\"login works (200)\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(body.token).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"passengerToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. GET /api/vehicles/me (list)",
+      "description": "",
+      "item": [
+        {
+          "name": "My vehicles - all (unchanged)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/me",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"count matches the list\", () => pm.expect(body.count).to.eql(body.vehicles.length));",
+                  "// Save a car id so we can prove cars still work later",
+                  "const car = body.vehicles.find(v => v.vehicleType !== \"lorry\");",
+                  "if (car) pm.collectionVariables.set(\"carId\", car._id);",
+                  "pm.test(\"list never contains private ids\", () => {",
+                  "  pm.expect(pm.response.text()).to.not.include(\"publicId\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My vehicles - lorries only",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/me?type=lorry",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"every vehicle is a lorry\", () => body.vehicles.forEach(v => pm.expect(v.vehicleType).to.eql(\"lorry\")));",
+                  "pm.test(\"lorry fields present\", () => {",
+                  "  const v = body.vehicles[0];",
+                  "  pm.expect(v).to.have.property(\"lorry\");",
+                  "  pm.expect(v).to.have.property(\"verificationStatus\");",
+                  "  pm.expect(v).to.have.property(\"photos\");",
+                  "  pm.expect(v).to.have.property(\"createdAt\");",
+                  "});",
+                  "pm.test(\"no documents in the list view\", () => body.vehicles.forEach(v => pm.expect(v).to.not.have.property(\"documents\")));",
+                  "if (body.vehicles[0]) pm.collectionVariables.set(\"lorryId\", body.vehicles[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My vehicles - type in capitals",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/me?type=LORRY",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK (case does not matter)\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My vehicles - invalid type",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/me?type=boat",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My vehicles - no token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/vehicles/me?type=lorry",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401 Unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My vehicles - passenger token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{passengerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/me?type=lorry",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403 Forbidden (drivers only)\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Driver B - save one of their lorry ids",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{otherDriverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/me?type=lorry",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"driver B has a lorry\", () => pm.expect(body.vehicles.length).to.be.above(0));",
+                  "if (body.vehicles[0]) pm.collectionVariables.set(\"otherLorryId\", body.vehicles[0].id);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. GET /api/vehicles/:id (one vehicle)",
+      "description": "",
+      "item": [
+        {
+          "name": "Lorry by id - owner",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const v = pm.response.json().vehicle;",
+                  "pm.test(\"basic info\", () => {",
+                  "  [\"id\",\"driverId\",\"plateNumber\",\"brand\",\"model\",\"year\",\"vehicleType\"].forEach(k => pm.expect(v).to.have.property(k));",
+                  "});",
+                  "pm.test(\"cargo specs\", () => {",
+                  "  [\"bodyType\",\"maxPayloadKg\",\"cargoLengthCm\",\"cargoWidthCm\",\"cargoHeightCm\",\"cargoVolumeM3\",\"hasCover\",\"hasRefrigeration\"]",
+                  "    .forEach(k => pm.expect(v.lorry).to.have.property(k));",
+                  "});",
+                  "pm.test(\"verification + registration date\", () => {",
+                  "  pm.expect([\"pending\",\"approved\",\"rejected\"]).to.include(v.verificationStatus);",
+                  "  pm.expect(v.createdAt).to.be.a(\"string\");",
+                  "});",
+                  "pm.test(\"photos and document details (with labels)\", () => {",
+                  "  pm.expect(v.photos).to.be.an(\"array\");",
+                  "  pm.expect(v.documents).to.be.an(\"array\");",
+                  "  v.documents.forEach(d => pm.expect(d).to.have.property(\"label\"));",
+                  "});",
+                  "pm.test(\"no private ids or document links\", () => {",
+                  "  const text = pm.response.text();",
+                  "  pm.expect(text).to.not.include(\"publicId\");",
+                  "  pm.expect(text).to.not.include(\"private_download\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Car by id - owner (cars still work)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{carId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const v = pm.response.json().vehicle;",
+                  "pm.test(\"is not a lorry\", () => pm.expect(v.vehicleType).to.not.eql(\"lorry\"));",
+                  "pm.test(\"no documents on a car\", () => pm.expect(v).to.not.have.property(\"documents\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other driver's lorry",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{otherLorryId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 - same as a missing vehicle\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"does not reveal the vehicle\", () => pm.expect(pm.response.json().message).to.eql(\"Vehicle not found\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Vehicle id that does not exist",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/64b000000000000000000000",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Badly formed id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/abc123",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401 Unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Passenger token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{passengerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403 Forbidden\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. GET /api/vehicles/:id/documents/:documentType (document link)",
+      "description": "",
+      "item": [
+        {
+          "name": "CR book link - owner",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}/documents/crBook",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"link and expiry returned\", () => {",
+                  "  pm.expect(body.url).to.match(/^https:\\/\\//);",
+                  "  pm.expect(new Date(body.expiresAt) > new Date()).to.be.true;",
+                  "});",
+                  "pm.test(\"not cached\", () => pm.expect(pm.response.headers.get(\"Cache-Control\")).to.include(\"no-store\"));",
+                  "// Tip: copy body.url into a browser - it opens now, and stops working after 10 minutes."
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revenue licence link - owner",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}/documents/revenueLicence",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Insurance link - owner",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}/documents/insuranceCertificate",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown document type",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}/documents/passport",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other driver's document",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{otherLorryId}}/documents/crBook",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Car has no documents",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{driverToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vehicles/{{carId}}/documents/crBook",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/vehicles/{{lorryId}}/documents/crBook",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401 Unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

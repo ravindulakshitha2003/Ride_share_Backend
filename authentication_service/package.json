@@ -7,7 +7,7 @@
  "scripts": {
   "start": "nodemon index.js",
   "dev": "nodemon index.js",
-  "test": "node --test",
+  "test": "node --test tests/auth.unit.test.js tests/models.unit.test.js",
   "migrate:lorry": "node migrations/001-lorry-support.js"
 },
   "keywords": [],

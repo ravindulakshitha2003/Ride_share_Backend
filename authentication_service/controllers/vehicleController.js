@@ -6,6 +6,7 @@ import Driver from "../models/Driver.js";
 import cloudinary from "../cloudinary.js";
 
 import { toLorryResponse } from "../utils/lorryResponse.js";
+import { parseVehicleTypeFilter } from "../utils/vehicleDetails.js";
 
 const toResponse = (vehicle) =>
   vehicle.vehicleType === "lorry" ? toLorryResponse(vehicle) : vehicle;
@@ -238,8 +239,19 @@ export async function registerVehicle(req, res, next) {
 }
 
 // Get all vehicles belonging to the logged-in driver.
+// Optional filter (Developer 03): GET /api/vehicles/me?type=lorry
+// returns only the driver's lorries. Without ?type it works exactly as before.
 export async function getMyVehicles(req, res, next) {
   try {
+    // Check the filter first, so a bad value never reaches the database.
+    const { type, error } = parseVehicleTypeFilter(req.query);
+
+    if (error) {
+      return res.status(400).json({
+        message: error,
+      });
+    }
+
     const driver = await findMyDriver(req.user.id);
 
     if (!driver) {
@@ -248,9 +260,14 @@ export async function getMyVehicles(req, res, next) {
       });
     }
 
-    const vehicles = await Vehicle.find({
-      driver: driver._id,
-    }).sort({ createdAt: -1 });
+    // Always limited to this driver's vehicles; add the type only when given.
+    const filter = { driver: driver._id };
+
+    if (type) {
+      filter.vehicleType = type;
+    }
+
+    const vehicles = await Vehicle.find(filter).sort({ createdAt: -1 });
 
     return res.status(200).json({
       count: vehicles.length,

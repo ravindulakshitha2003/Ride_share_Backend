@@ -4,11 +4,12 @@
   "description": "Share-Ride Identity Service: registration, login, JWT and user profile",
   "main": "index.js",
   "type": "module",
-  "scripts": {
-    "start": "nodemon index.js",
-    "dev": "nodemon index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
+ "scripts": {
+  "start": "nodemon index.js",
+  "dev": "nodemon index.js",
+  "test": "node --test",
+  "migrate:lorry": "node migrations/001-lorry-support.js"
+},
   "keywords": [],
   "author": "",
   "license": "ISC",

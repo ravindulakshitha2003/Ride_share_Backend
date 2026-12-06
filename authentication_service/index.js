@@ -13,7 +13,7 @@ import driverRoutes from "./routes/driverRoute.js";
 import { getMe } from "./controllers/authController.js";
 import { verifyToken } from "./middleware/authMiddleware.js";
 // <<<<<<< HEAD
-// import reviewRoutes from './routes/reviewRoute.js';
+import reviewRoutes from './routes/reviewRoute.js';
 // =======
 
 import lorryRoutes from "./routes/lorryRoute.js";

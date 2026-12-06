@@ -24,20 +24,19 @@ export async function getRideProfiles(rideId, driverId, authorization) {
     ...passengerIds,
   ];
 
+
   // 3. Send all IDs to Authentication Service.
-  const response = await fetch(
-    `${AUTH_SERVICE_URL}${AUTH_PROFILE_ENDPOINT}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(authorization ? { Authorization: authorization } : {}),
-      },
-      body: JSON.stringify({
-        userIds,
-      }),
+const response = await fetch(
+  `${AUTH_SERVICE_URL}/api/auth/users/profiles/batch`,
+  {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: authorization,
     },
-  );
+    body: JSON.stringify({ userIds }),
+  },
+);
 
   if (!response.ok) {
     const errorText = await response.text();
@@ -48,12 +47,16 @@ export async function getRideProfiles(rideId, driverId, authorization) {
       errorText,
     );
 
+    
+
     const error = new Error('Unable to retrieve user profiles');
     error.statusCode = 502;
     throw error;
   }
-
+ 
   const result = await response.json();
+
+  
 
   // 4. Read the returned profile list.
   const profiles = result.data ?? result;
@@ -68,11 +71,11 @@ export async function getRideProfiles(rideId, driverId, authorization) {
 
   // 5. Separate driver and passengers.
   const driver = profiles.find(
-    (profile) => String(profile._id) === authenticatedDriverId,
+    (profile) => String(profile.id) === authenticatedDriverId,
   );
 
   const passengers = profiles.filter((profile) =>
-    passengerIds.includes(String(profile._id)),
+    passengerIds.includes(String(profile.id)),
   );
 
   if (!driver) {
@@ -80,9 +83,10 @@ export async function getRideProfiles(rideId, driverId, authorization) {
     error.statusCode = 404;
     throw error;
   }
+ 
 
   return {
     driver,
-    passengers,
+    passengers
   };
 }

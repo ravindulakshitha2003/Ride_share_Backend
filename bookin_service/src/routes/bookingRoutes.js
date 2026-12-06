@@ -56,7 +56,7 @@ router.get('/:bookingId', passengerIdentity, listPassangerRequestsController);
 
 
 router.get(
-  '/ride/:rideId/profiles',
+  '/ride-details/:rideId/:driverId',
   driverOrPassengerIdentity,
   getRideProfilesController,
 );

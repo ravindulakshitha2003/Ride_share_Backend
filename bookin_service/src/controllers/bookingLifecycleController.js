@@ -341,8 +341,8 @@ export const completeBookingController = asyncHandler(async (req, res) => {
 // =============================================================================
 
 export const getRideProfilesController = asyncHandler(async (req, res) => {
-  const { rideId } = req.params;
-  const driverId = String(req.user.id);
+  const { rideId ,driverId  } = req.params;
+
 
   if (!rideId || !String(rideId).trim()) {
     return res.status(400).json({

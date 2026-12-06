@@ -12,7 +12,12 @@ import driverRoutes from "./routes/driverRoute.js";
 
 import { getMe } from "./controllers/authController.js";
 import { verifyToken } from "./middleware/authMiddleware.js";
-import reviewRoutes from './routes/reviewRoute.js';
+// <<<<<<< HEAD
+// import reviewRoutes from './routes/reviewRoute.js';
+// =======
+
+import lorryRoutes from "./routes/lorryRoute.js";
+// >>>>>>> origin/feature/identity-service
 
 const app = express();
 
@@ -64,6 +69,12 @@ app.use("/api/auth", authRoute);
 // ==========================================
 
 app.get("/me", verifyToken, getMe);
+
+
+// Lorry registration
+app.use("/api/vehicles/lorries", lorryRoutes);
+
+app.use("/api/vehicles", vehicleRoutes);
 
 
 // ==========================================

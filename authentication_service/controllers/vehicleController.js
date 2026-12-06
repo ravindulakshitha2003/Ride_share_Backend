@@ -5,6 +5,11 @@ import Vehicle from "../models/Vehicle.js";
 import Driver from "../models/Driver.js";
 import cloudinary from "../cloudinary.js";
 
+import { toLorryResponse } from "../utils/lorryResponse.js";
+
+const toResponse = (vehicle) =>
+  vehicle.vehicleType === "lorry" ? toLorryResponse(vehicle) : vehicle;
+
 const allowedTypes = ["car", "van", "suv", "other"];
 
 // Upload a vehicle photo to Cloudinary.
@@ -249,7 +254,7 @@ export async function getMyVehicles(req, res, next) {
 
     return res.status(200).json({
       count: vehicles.length,
-      vehicles,
+      vehicles: vehicles.map(toResponse),
     });
 
   } catch (error) {
@@ -349,7 +354,7 @@ export const getVehiclesByDriverId = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: vehicles.length,
-      vehicles,
+      vehicles: vehicles.map(toResponse),
     });
 
   } catch (error) {

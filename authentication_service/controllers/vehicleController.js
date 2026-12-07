@@ -1,14 +1,13 @@
-
 import mongoose from "mongoose";
 
 import Vehicle from "../models/Vehicle.js";
 import Driver from "../models/Driver.js";
 import cloudinary from "../cloudinary.js";
 
-import { toLorryResponse } from "../utils/lorryResponse.js";
-
-const toResponse = (vehicle) =>
-  vehicle.vehicleType === "lorry" ? toLorryResponse(vehicle) : vehicle;
+// LORRY: lorry registration has its own controller, validation and response shape
+import { registerLorry } from "./lorryController.js";
+import { toVehicleResponse } from "../utils/lorryResponse.js";
+import { isValidVehicleTypeParam, vehicleTypeFilter } from "../utils/vehicleTypeFilter.js";
 
 const allowedTypes = ["car", "van", "suv", "other"];
 
@@ -60,6 +59,12 @@ function parseDate(value) {
 
 // Register an additional vehicle for the logged-in driver.
 export async function registerVehicle(req, res, next) {
+  // LORRY: lorries have their own fields and rules (controllers/lorryController.js).
+  // Cars, vans and SUVs continue below exactly as before.
+  if (String(req.body?.vehicleType ?? "").trim().toLowerCase() === "lorry") {
+    return registerLorry(req, res, next);
+  }
+
   let uploadedPhoto;
 
   try {
@@ -238,8 +243,16 @@ export async function registerVehicle(req, res, next) {
 }
 
 // Get all vehicles belonging to the logged-in driver.
+// LORRY: optional ?type=lorry | passenger | all (default: all).
+// Lorries are returned in the app's shape, other vehicles exactly as before.
 export async function getMyVehicles(req, res, next) {
   try {
+    if (!isValidVehicleTypeParam(req.query.type)) {
+      return res.status(400).json({
+        message: "type must be lorry, passenger or all",
+      });
+    }
+
     const driver = await findMyDriver(req.user.id);
 
     if (!driver) {
@@ -250,11 +263,12 @@ export async function getMyVehicles(req, res, next) {
 
     const vehicles = await Vehicle.find({
       driver: driver._id,
+      ...vehicleTypeFilter(req.query.type),
     }).sort({ createdAt: -1 });
 
     return res.status(200).json({
       count: vehicles.length,
-      vehicles: vehicles.map(toResponse),
+      vehicles: vehicles.map(toVehicleResponse),
     });
 
   } catch (error) {
@@ -354,7 +368,7 @@ export const getVehiclesByDriverId = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: vehicles.length,
-      vehicles: vehicles.map(toResponse),
+      vehicles,
     });
 
   } catch (error) {

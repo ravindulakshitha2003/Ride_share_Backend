@@ -13,6 +13,7 @@ import {
   readResetToken,
   resetTokenMatches,
 } from "../utils/authTokens.js";
+import { isGmailAddress, GMAIL_ONLY_MESSAGE } from "../utils/emailRules.js";
 
 import { timingSafeEqual } from 'node:crypto';
 
@@ -172,6 +173,14 @@ export async function register(req, res, next) {
     ) {
       return res.status(400).json({
         message: "Enter a valid email address",
+      });
+    }
+
+    // Only Gmail addresses are accepted
+    if (!isGmailAddress(normalizedEmail)) {
+      return res.status(400).json({
+        message: GMAIL_ONLY_MESSAGE,
+        code: "GMAIL_ONLY",
       });
     }
 
@@ -617,6 +626,14 @@ export async function updateMyAccount(req, res, next) {
       }
 
       if (normalizedEmail !== user.email) {
+        // A new email must be a Gmail address (an unchanged email is left alone)
+        if (!isGmailAddress(normalizedEmail)) {
+          return res.status(400).json({
+            message: GMAIL_ONLY_MESSAGE,
+            code: "GMAIL_ONLY",
+          });
+        }
+
         user.email = normalizedEmail;
         user.emailVerified = false;
         emailChanged = true;
@@ -985,6 +1002,14 @@ export async function sendSignupCode(req, res, next) {
     if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 254) {
       return res.status(400).json({
         message: "Enter a valid email address",
+      });
+    }
+
+    // Only Gmail addresses are accepted
+    if (!isGmailAddress(normalizedEmail)) {
+      return res.status(400).json({
+        message: GMAIL_ONLY_MESSAGE,
+        code: "GMAIL_ONLY",
       });
     }
 

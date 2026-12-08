@@ -10,6 +10,7 @@ export async function createNotification(notificationData) {
     title,
     body,
     data = {},
+    
   } = notificationData;
 
   if (!eventId || !userId || !type || !title || !body) {

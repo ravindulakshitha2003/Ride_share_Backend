@@ -85,7 +85,7 @@ export async function createBookingController(req, res, next) {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
-
+      role : "passnger" ,
       recipientUserId: String(booking.passenger_id),
 
       title: 'Booking Request Submitted',
@@ -101,6 +101,7 @@ export async function createBookingController(req, res, next) {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
+      role : "driver",
 
       recipientUserId: String(driverId),
 
@@ -118,6 +119,7 @@ export async function createBookingController(req, res, next) {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
+      role : 'events',
 
       data: bookingData,
     };

@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { isGmailAddress } from "../utils/emailRules.js";
+
+test("gmail.com addresses are accepted, in any letter case and with spaces around", () => {
+  assert.equal(isGmailAddress("nimal@gmail.com"), true);
+  assert.equal(isGmailAddress("  Nimal.Perera@GMAIL.com "), true);
+  assert.equal(isGmailAddress("nimal+rides@gmail.com"), true);
+});
+
+test("other domains are refused", () => {
+  for (const bad of ["nimal@yahoo.com", "nimal@outlook.com", "nimal@company.lk", "nimal@googlemail.com"]) {
+    assert.equal(isGmailAddress(bad), false, bad);
+  }
+});
+
+test("tricks that only look like gmail.com are refused", () => {
+  for (const bad of [
+    "nimal@gmail.com.evil.com",
+    "nimal@notgmail.com",
+    "nimal@mail.gmail.com",
+    "nimal@gmail.co",
+    "nimal@gmail.com@evil.com",
+    "@gmail.com",
+    "nimal gmail.com",
+    "",
+  ]) {
+    assert.equal(isGmailAddress(bad), false, bad);
+  }
+});
+
+test("values that are not text are refused", () => {
+  for (const bad of [undefined, null, 5, {}, ["a@gmail.com"], { $ne: "x" }]) {
+    assert.equal(isGmailAddress(bad), false);
+  }
+});
+
+test("a very long address is refused", () => {
+  assert.equal(isGmailAddress(`${"a".repeat(250)}@gmail.com`), false);
+});

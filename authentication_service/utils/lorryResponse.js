@@ -1,43 +1,34 @@
-// The lorry as the API returns it. Never includes Cloudinary public IDs.
+// The lorry as the API returns it: flat fields, as the app expects.
+// Never includes the Cloudinary public id.
 export function toLorryResponse(vehicle) {
   const v = typeof vehicle.toObject === "function" ? vehicle.toObject() : vehicle;
 
   return {
-    id: String(v._id),
-    driverId: String(v.driver), // the Driver document's id, like every other vehicle
-    vehicleType: v.vehicleType,
-    plateNumber: v.plateNumber, // the lorry's registration number
-    brand: v.brand,             // manufacturer
-    model: v.model,
-    year: v.year,               // manufacturing year
-    crNumber: v.crNumber ?? null,
-    vehicleDescription: v.vehicleDescription ?? "",
-    revenueLicenceExpiry: v.revenueLicenceExpiry ?? null,
-    insuranceExpiry: v.insuranceExpiry ?? null,
-    lorry: v.lorry
-      ? {
-          bodyType: v.lorry.bodyType,
-          maxPayloadKg: v.lorry.maxPayloadKg,
-          cargoLengthCm: v.lorry.cargoLengthCm,
-          cargoWidthCm: v.lorry.cargoWidthCm,
-          cargoHeightCm: v.lorry.cargoHeightCm,
-          cargoVolumeM3: v.lorry.cargoVolumeM3,
-          hasCover: v.lorry.hasCover,
-          hasRefrigeration: v.lorry.hasRefrigeration,
-        }
-      : null,
-    photos: (v.photos ?? []).map((p) => ({ url: p.url, isPrimary: Boolean(p.isPrimary) })),
-    // Only present when the documents were loaded. Details only, never a link.
-    ...(Array.isArray(v.documents) && {
-      documents: v.documents.map((d) => ({
-        type: d.type,
-        mimeType: d.mimeType ?? null,
-        format: d.format ?? null,
-        uploadedAt: d.uploadedAt,
-      })),
-    }),
-    verificationStatus: v.verificationStatus ?? null,
+    _id: String(v._id),
+    driver: String(v.driver), // the Driver document id, the same as for every other vehicle
+    vehicleType: "Lorry",     // stored as "lorry", shown the way the app writes it
+    brand: v.brand,
+    color: v.color,
+    lorryCategory: v.lorryCategory,
+    bodyType: v.bodyType,
+    plateNumber: v.plateNumber,
+    crNumber: v.crNumber,
+    overallHeightM: v.overallHeightM,
+    cargoLengthM: v.cargoLengthM,
+    cargoWidthM: v.cargoWidthM,
+    cargoInternalHeightM: v.cargoInternalHeightM,
+    maxLoadCapacityKg: v.maxLoadCapacityKg,
+    revenueLicenceExpiry: v.revenueLicenceExpiry,
+    insuranceExpiry: v.insuranceExpiry,
+    vehiclePhotoUrl: v.vehiclePhotoUrl, // the same name the other vehicles use
+    vehiclePhoto: v.vehiclePhotoUrl,    // the same URL under the name of the app's form field
+    status: v.status ?? "Pending",
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   };
+}
+
+// For the vehicle lists: lorries are shaped for the app, every other vehicle stays exactly as it was.
+export function toVehicleResponse(vehicle) {
+  return vehicle?.vehicleType === "lorry" ? toLorryResponse(vehicle) : vehicle;
 }

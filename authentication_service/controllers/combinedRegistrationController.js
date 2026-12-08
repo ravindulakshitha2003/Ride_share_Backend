@@ -6,6 +6,7 @@ import User from "../models/User.js";
 import Driver from "../models/Driver.js";
 import Vehicle from "../models/Vehicle.js";
 import cloudinary from "../cloudinary.js";
+import { isGmailAddress, GMAIL_ONLY_MESSAGE } from "../utils/emailRules.js";
 
 function normalizeMobile(value) {
   const mobile = String(value || "").trim();
@@ -207,6 +208,14 @@ export async function registerDriverWithVehicle(req, res, next) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({
         message: "Enter a valid email address",
+      });
+    }
+
+    // Only Gmail addresses are accepted
+    if (!isGmailAddress(normalizedEmail)) {
+      return res.status(400).json({
+        message: GMAIL_ONLY_MESSAGE,
+        code: "GMAIL_ONLY",
       });
     }
 

@@ -725,6 +725,10 @@ export async function updateMyAccount(req, res, next) {
   }
 }
 
+
+
+
+
 export async function verifyEmail(req, res, next) {
   try {
     const { email } = req.body ?? {};
@@ -769,6 +773,7 @@ export async function verifyEmail(req, res, next) {
     user.emailOtpExpires = undefined;
     user.emailOtpAttempts = 0;
     await user.save();
+    console.log("verified");
 
     return res.status(200).json({
       message: "Email verified",

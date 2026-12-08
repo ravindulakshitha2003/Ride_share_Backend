@@ -44,8 +44,15 @@ import {
   googleLogin,
   googleCompleteSignup,
 } from "../controllers/googleAuthController.js";
+import {
+  getBatchUserProfiles,
+} from '../controllers/authController.js';
+
+
 
 const router = express.Router();
+
+router.post('/users/profiles/batch', getBatchUserProfiles);
 
 // Passenger registration
 router.post(

@@ -1,6 +1,9 @@
 
 import amqp from "amqplib";
-import { createNotification } from "./services/notificationService.js";
+import {
+  createNotification,
+  createLorryNotification,
+} from "./services/notificationService.js";
 
 const exchange =
   process.env.RABBITMQ_EXCHANGE || "rideshare.events";
@@ -8,18 +11,38 @@ const exchange =
 const queue =
   process.env.RABBITMQ_QUEUE || "notification.events";
 
-const routingPatterns = ["ride.*", "booking.*"];
+const routingPatterns = [
+  "ride.*",
+  "booking.*",
+  "vehicle.lorry.*",
+];
+
 
 function isValidEvent(event) {
+  if (
+    !event ||
+    typeof event.eventId !== "string" ||
+    typeof event.eventType !== "string"
+  ) {
+    return false;
+  }
+// Validate lorry events separately.
+  if (event.eventType.startsWith("vehicle.lorry.")) {
+    return (
+      typeof event.data?.driverId === "string" &&
+      typeof event.data?.vehicleId === "string" &&
+      typeof event.data?.registrationNumber === "string"
+    );
+  }
+
+  
   return (
-    event &&
-    typeof event.eventId === "string" &&
-    typeof event.eventType === "string" &&
     typeof event.recipientUserId === "string" &&
     typeof event.title === "string" &&
     typeof event.body === "string"
   );
 }
+
 
 
 async function handleBookingEvent(event) {
@@ -134,6 +157,11 @@ export async function startEventConsumer() {
       try {
         if (message.fields.routingKey.startsWith("booking.")) {
             await handleBookingEvent(event);
+
+            } else if (routingKey.startsWith("vehicle.lorry.")) {
+            // Lorry notifications
+            await createLorryNotification(event);
+
           } else {
           await createNotification({
             eventId: event.eventId,

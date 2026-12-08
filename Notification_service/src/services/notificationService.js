@@ -192,3 +192,64 @@ export async function createBookingNotification(event) {
     }
   });
 }
+
+
+
+// Lorry Registration Notifications
+
+export async function createLorryNotification(event) {
+  const { eventId, eventType, data } = event;
+
+  if (
+    !eventId ||
+    !eventType ||
+    !data?.driverId ||
+    !data?.vehicleId ||
+    !data?.registrationNumber
+  ) {
+    throw new Error("Invalid lorry notification event");
+  }
+
+  let title;
+  let body;
+
+  switch (eventType) {
+    case "vehicle.lorry.registered":
+      title = "Lorry Registration Submitted";
+      body =
+        "Your lorry registration has been successfully submitted " +
+        "and is awaiting verification.";
+      break;
+
+    case "vehicle.lorry.verification.approved":
+      title = "Lorry Verified";
+      body =
+        "Your lorry has been verified and is ready to be used " +
+        "for goods transportation routes.";
+      break;
+
+    case "vehicle.lorry.verification.rejected":
+      title = "Lorry Verification Rejected";
+      body = data.reason
+        ? `Your lorry verification was unsuccessful. Reason: ${data.reason}`
+        : "Your lorry verification was unsuccessful. Please review the submitted documents.";
+      break;
+
+    default:
+      throw new Error(`Unsupported lorry event type: ${eventType}`);
+  }
+
+  return createNotification({
+    eventId,
+    userId: String(data.driverId),
+    type: eventType,
+    title,
+    body,
+    data: {
+      vehicleId: String(data.vehicleId),
+      registrationNumber: data.registrationNumber,
+      vehicleType: "lorry",
+      navigationTarget: "lorry-details",
+    },
+  });
+}

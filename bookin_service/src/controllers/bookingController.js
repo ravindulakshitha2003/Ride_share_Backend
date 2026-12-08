@@ -85,13 +85,15 @@ export async function createBookingController(req, res, next) {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
-      role : "passnger" ,
+
       recipientUserId: String(booking.passenger_id),
 
       title: 'Booking Request Submitted',
       body: 'Your booking request has been submitted successfully. Waiting for the driver to respond.',
 
-      data: bookingData,
+      data: {...bookingData,
+         role :'PASSENGER'
+      }
     };
 
     // 6. Prepare driver notification
@@ -101,7 +103,6 @@ export async function createBookingController(req, res, next) {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
-      role : "driver",
 
       recipientUserId: String(driverId),
 
@@ -111,6 +112,7 @@ export async function createBookingController(req, res, next) {
       data: {
         ...bookingData,
         title: 'REQUEST',
+        role :'DRIVER'
       },
     };
 

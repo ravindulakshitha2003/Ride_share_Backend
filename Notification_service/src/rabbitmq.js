@@ -203,12 +203,23 @@ function validateIncomingEvent(event, routingKey) {
 // =============================================================================
 
 function getNotificationData(event) {
+    const data = { ...(event.data || {}) };
+
+    // booking.created only: tell the app which side this copy is for.
+    // ride.published and the other event types are left unchanged.
+    if (event.eventType === 'booking.created') {
+        data.role =
+            event.recipientUserId === data.driverId
+                ? 'DRIVER'
+                : 'PASSENGER';
+    }
+
     return {
         userId: event.recipientUserId,
         type: event.eventType,
         title: event.title,
         body: event.body,
-        data: event.data || {},
+        data,
     };
 }
 

@@ -1,3 +1,4 @@
+
 import { randomUUID } from 'node:crypto';
 
 import { publishEvent } from '../config/rabbitmq.js';
@@ -7,9 +8,7 @@ import { createBookingSchema } from '../validators/bookingValidator.js';
 
 export async function createBookingController(req, res, next) {
   try {
-
-   
-    // 1. Validate the incoming request
+    // 1. Validate the incoming request.
     const parsed = createBookingSchema.safeParse(req.body);
 
     if (!parsed.success) {
@@ -25,11 +24,12 @@ export async function createBookingController(req, res, next) {
 
     const passengerId = String(req.user.id);
 
-    // 2. Ask the Ride Service who drives this ride (never trust the client)
+    // 2. Ask the Ride Service who drives this ride.
     const ride = await getRideById(parsed.data.rideId);
 
     const driverId =
-      ride.driverId ?? (req.body.driverId ? String(req.body.driverId).toLowerCase() : null);
+      ride.driverId ??
+      (req.body.driverId ? String(req.body.driverId).toLowerCase() : null);
 
     if (!driverId) {
       return res.status(400).json({
@@ -38,7 +38,7 @@ export async function createBookingController(req, res, next) {
       });
     }
 
-    // 3. Prevent passengers from booking their own rides
+    // 3. Prevent passengers from booking their own rides.
     if (passengerId === driverId) {
       return res.status(400).json({
         success: false,
@@ -46,8 +46,11 @@ export async function createBookingController(req, res, next) {
       });
     }
 
-    // 4. Make sure the ride still has enough free seats
-    if (ride.availableSeats !== null && parsed.data.requestedSeats > ride.availableSeats) {
+    // 4. Check available seats.
+    if (
+      ride.availableSeats !== null &&
+      parsed.data.requestedSeats > ride.availableSeats
+    ) {
       return res.status(409).json({
         success: false,
         message: `Only ${ride.availableSeats} seat(s) available on this ride.`,
@@ -56,31 +59,25 @@ export async function createBookingController(req, res, next) {
 
     parsed.data.driverId = driverId;
 
-    // 5. Create booking in PostgreSQL
+    // 5. Create booking in PostgreSQL.
     const booking = await createBooking(
       req.user.id,
-      parsed.data
+      parsed.data,
     );
 
-    
-  
-
-    // 4. Prepare common booking information
+    // 6. Prepare common booking information.
     const bookingData = {
       bookingId: booking.booking_id,
       passengerId: booking.passenger_id,
-      driverId: driverId,
+      driverId,
       rideId: booking.ride_id,
       requestedSeats: booking.requested_seats,
       note: booking.note,
       status: booking.status,
       createdAt: booking.created_at,
     };
-   
 
-
-
-    // 5. Prepare passenger notification
+    // 7. Passenger notification.
     const passengerEvent = {
       eventId: randomUUID(),
       eventType: 'booking.created',
@@ -91,14 +88,13 @@ export async function createBookingController(req, res, next) {
       title: 'Booking Request Submitted',
       body: 'Your booking request has been submitted successfully. Waiting for the driver to respond.',
 
-      data: {...bookingData,
-         role :'PASSENGER'
-      }
+      data: {
+        ...bookingData,
+        role: 'PASSENGER',
+      },
     };
 
-    // 6. Prepare driver notification
-
-    
+    // 8. Driver notification.
     const driverEvent = {
       eventId: randomUUID(),
       eventType: 'booking.created',
@@ -112,21 +108,21 @@ export async function createBookingController(req, res, next) {
       data: {
         ...bookingData,
         title: 'REQUEST',
-        role :'DRIVER'
+        role: 'DRIVER',
       },
     };
 
-    // 7. Prepare ride request event for other services
+    // 9. Ride request domain event.
     const rideRequestEvent = {
       eventId: randomUUID(),
       eventType: 'booking.created',
       timestamp: new Date().toISOString(),
-      role : 'events',
+      role: 'events',
 
       data: bookingData,
     };
 
-    // 8. Publish all RabbitMQ events
+    // 10. Publish all RabbitMQ events.
     // A RabbitMQ failure should not hide a successfully created booking.
     const events = [
       {
@@ -150,26 +146,24 @@ export async function createBookingController(req, res, next) {
       events.map(async (event) => {
         await publishEvent(event.routingKey, event.payload);
         console.log(` ${event.name} published successfully`);
-      })
+      }),
     );
 
     publishResults.forEach((result, index) => {
       if (result.status === 'rejected') {
         console.error(
           `Failed to publish ${events[index].name}:`,
-          result.reason?.message || result.reason
+          result.reason?.message || result.reason,
         );
       }
     });
 
-    // 9. Return successful booking response
+    // 11. Return successful booking response.
     return res.status(201).json({
       success: true,
       message: 'Booking request created successfully',
-
       data: bookingData,
     });
-
   } catch (error) {
     console.error('Create booking controller error:', error);
     next(error);

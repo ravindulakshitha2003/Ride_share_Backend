@@ -3,7 +3,7 @@
 //
 // Needs: PostgreSQL running with migrations 001-004 applied, and a .env with
 // DATABASE_URL. RabbitMQ is NOT needed (events just log a warning).
-// RIDE_SERVICE_URL must be empty so the DEV driver / seat values are used.
+// The suite uses explicit development ride-service bypass for local seat tests.
 //
 // Run:  npm run test:integration
 //
@@ -14,18 +14,24 @@
 import 'dotenv/config';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import jwt from 'jsonwebtoken';
 
 process.env.RIDE_SERVICE_URL = ''; // force dev mode
-process.env.DEV_DRIVER_ID = '11111111-1111-4111-8111-111111111111';
+process.env.DEV_SKIP_RIDE_SERVICE = 'true';
 process.env.DEV_RIDE_TOTAL_SEATS = '3';
+process.env.JWT_SECRET = 'booking-integration-test-secret';
 
 const { default: app } = await import('../src/app.js');
 const { pool } = await import('../src/config/db.js');
 
 const RIDE = `test-ride-${Date.now()}`;
 const DRIVER_ID = '11111111-1111-4111-8111-111111111111';
-const DRIVER = { 'x-driver-id': DRIVER_ID };
-const OTHER_DRIVER = { 'x-driver-id': '99999999-9999-4999-8999-999999999999' };
+const auth = (id, role = 'passenger') => ({
+  Authorization: `Bearer ${jwt.sign({ role }, process.env.JWT_SECRET, { subject: id })}`,
+});
+const DRIVER = auth(DRIVER_ID, 'driver');
+const OTHER_DRIVER = auth('99999999-9999-4999-8999-999999999999', 'driver');
 
 // driver_id / passenger_id may be UUID columns, so every test id is a UUID.
 // P('alice') always gives the same fake UUID for the name 'alice'.
@@ -51,6 +57,7 @@ function bookingBody(seats = 1) {
   const point = (name, lat, lng) => ({ name, latitude: lat, longitude: lng });
   return {
     rideId: RIDE,
+    driverId: DRIVER_ID,
     requestedSeats: seats,
     note: 'Near the main gate',
     passengerJourney: {
@@ -70,11 +77,11 @@ function bookingBody(seats = 1) {
   };
 }
 
-const createAs = (passengerId, seats) =>
-  call('POST', '/', { 'x-passenger-id': passengerId }, bookingBody(seats));
+const createAs = (passengerId, seats, role) =>
+  call('POST', '/', auth(passengerId, role), bookingBody(seats));
 
 before(async () => {
-  server = app.listen(0); // port 0 = any free port
+  server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
@@ -91,7 +98,8 @@ after(async () => {
 });
 
 test('full driver flow: list -> details -> accept -> complete', async () => {
-  const created = await createAs(P('alice'), 1);
+  const passenger = auth(P('alice'), 'driver');
+  const created = await createAs(P('alice'), 1, 'driver');
   assert.equal(created.status, 201);
   const id = created.body.data.bookingId;
 
@@ -106,9 +114,19 @@ test('full driver flow: list -> details -> accept -> complete', async () => {
   assert.equal(details.body.data.pickup.name, 'Katubedda Junction');
   assert.deepEqual(details.body.data.allowedActions, ['ACCEPT', 'REJECT']);
 
+  const passengerList = await call('GET', '/passenger', passenger);
+  assert.equal(passengerList.status, 200);
+  assert.ok(passengerList.body.data.some((booking) => booking.booking_id === id));
+  const passengerDetails = await call('GET', `/${id}`, passenger);
+  assert.equal(passengerDetails.status, 200);
+  assert.equal(passengerDetails.body.data.bookingId, id);
+  assert.deepEqual(passengerDetails.body.data.allowedActions, ['CANCEL']);
+  assert.equal((await call('PATCH', `/${id}/accept`, passenger)).status, 404);
+
   const accepted = await call('PATCH', `/${id}/accept`, DRIVER);
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.data.status, 'CONFIRMED');
+  assert.equal((await call('GET', `/${id}`, passenger)).body.data.status, 'CONFIRMED');
 
   // accepting again -> 409
   const again = await call('PATCH', `/${id}/accept`, DRIVER);
@@ -130,13 +148,14 @@ test('reject with reason', async () => {
   assert.equal(res.body.data.rejectReason, 'Route changed');
 });
 
-test('passenger cancels, then driver cannot accept (409)', async () => {
-  const { body } = await createAs(P('carol'), 1);
+test('a driver cancels a booking they made as passenger, then the ride owner cannot accept', async () => {
+  const { body } = await createAs(P('carol'), 1, 'driver');
   const id = body.data.bookingId;
 
-  const cancel = await call('PATCH', `/${id}/cancel`, { 'x-passenger-id': P('carol') }, { reason: 'Plans changed' });
+  const cancel = await call('PATCH', `/${id}/cancel`, auth(P('carol'), 'driver'), { reason: 'Plans changed' });
   assert.equal(cancel.status, 200);
   assert.equal(cancel.body.data.cancelledBy, 'PASSENGER');
+  assert.equal(cancel.body.data.history.at(-1).changedBy, `PASSENGER:${P('carol')}`);
 
   const accept = await call('PATCH', `/${id}/accept`, DRIVER);
   assert.equal(accept.status, 409);
@@ -148,8 +167,9 @@ test('other drivers / passengers get 404 (cannot see or touch it)', async () => 
   const id = body.data.bookingId;
 
   assert.equal((await call('GET', `/driver/requests/${id}`, OTHER_DRIVER)).status, 404);
+  assert.equal((await call('GET', `/${id}`, OTHER_DRIVER)).status, 404);
   assert.equal((await call('PATCH', `/${id}/accept`, OTHER_DRIVER)).status, 404);
-  assert.equal((await call('PATCH', `/${id}/cancel`, { 'x-passenger-id': P('notdan') })).status, 404);
+  assert.equal((await call('PATCH', `/${id}/cancel`, auth(P('notdan')))).status, 404);
 });
 
 test('seat limit: cannot confirm more seats than the ride has', async () => {
@@ -187,4 +207,57 @@ test('validation: bad uuid and bad status give 400', async () => {
   assert.equal((await call('GET', '/driver/requests?status=WRONG', DRIVER)).status, 400);
   assert.equal((await call('GET', '/driver/requests')).status, 401); // no header
   assert.equal((await call('GET', '/driver/requests', { 'x-driver-id': 'driver-1' })).status, 401); // not a UUID
+  assert.equal((await call('GET', '/passenger', { 'x-passenger-id': P('ivy') })).status, 401);
+  assert.equal((await call('POST', '/', { 'x-passenger-id': P('ivy') }, bookingBody())).status, 401);
+});
+
+test('a failed seat reservation leaves the request pending and retry reserves seats once', async () => {
+  const passenger = auth(P('jane'), 'driver');
+  const created = await createAs(P('jane'), 1, 'driver');
+  assert.equal(created.status, 201);
+  const id = created.body.data.bookingId;
+  let rejectSeatUpdate = true;
+  const seatDeltas = [];
+  const rideService = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ driverId: DRIVER_ID, availableSeats: 1 }));
+      return;
+    }
+
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (rejectSeatUpdate) {
+      res.writeHead(503).end();
+      return;
+    }
+    seatDeltas.push(JSON.parse(body).delta);
+    res.writeHead(204).end();
+  });
+  await new Promise((resolve, reject) => {
+    rideService.once('error', reject);
+    rideService.listen(0, '127.0.0.1', resolve);
+  });
+  process.env.RIDE_SERVICE_URL = `http://127.0.0.1:${rideService.address().port}`;
+
+  try {
+    const failed = await call('PATCH', `/${id}/accept`, DRIVER);
+    assert.equal(failed.status, 502);
+    const pending = await call('GET', `/${id}`, passenger);
+    assert.equal(pending.body.data.status, 'PENDING');
+    assert.deepEqual(pending.body.data.history.map((entry) => entry.newStatus), ['PENDING']);
+
+    rejectSeatUpdate = false;
+    assert.equal((await call('PATCH', `/${id}/accept`, DRIVER)).status, 200);
+    assert.equal((await call('PATCH', `/${id}/accept`, DRIVER)).status, 409);
+    assert.deepEqual(seatDeltas, [-1]);
+
+    const cancelled = await call('PATCH', `/${id}/cancel`, DRIVER, { reason: 'Ride cancelled' });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.data.cancelledBy, 'DRIVER');
+    assert.deepEqual(seatDeltas, [-1, 1]);
+  } finally {
+    process.env.RIDE_SERVICE_URL = '';
+    await new Promise((resolve) => rideService.close(resolve));
+  }
 });

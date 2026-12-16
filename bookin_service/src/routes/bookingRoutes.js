@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import { createBookingController } from '../controllers/bookingController.js';
-import { passengerIdentity } from '../middleware/passengerIdentity.js';
 
 // ---- Booking lifecycle (driver side) ----
 import {
@@ -23,7 +22,7 @@ const router = Router();
 // ---------------------------------------------------------------------------
 // Passenger creates a booking request (teammate's part)
 // ---------------------------------------------------------------------------
-router.post('/', passengerIdentity, createBookingController);
+router.post('/', driverOrPassengerIdentity, createBookingController);
 
 // ---------------------------------------------------------------------------
 // Booking lifecycle
@@ -43,13 +42,14 @@ router.get('/driver/requests/:bookingId', driverIdentity, getDriverRequestDetail
 router.patch('/:bookingId/accept', driverIdentity, acceptBookingController);
 router.patch('/:bookingId/reject', driverIdentity, rejectBookingController);
 router.patch('/:bookingId/complete', driverIdentity, completeBookingController);
-router.get('/bookings/passenger',passengerIdentity,listPassangerRequestsController)
+router.get('/passenger', driverOrPassengerIdentity, listPassangerRequestsController);
+router.get('/bookings/passenger', driverOrPassengerIdentity, listPassangerRequestsController);
 
 // Passenger or driver can cancel (rules differ - see domain/bookingStatus.js)
 router.patch('/:bookingId/cancel', driverOrPassengerIdentity, cancelBookingController);
 
 // Passenger checks the status of their own booking
-router.get('/:bookingId', passengerIdentity, listPassangerRequestsController);
+router.get('/:bookingId', driverOrPassengerIdentity, getPassengerBookingController);
 
 
 

@@ -45,6 +45,7 @@ import { getRideById, updateRideSeats } from '../clients/rideServiceClient.js';
 import { publishBookingStatusChanged } from '../events/bookingEvents.js';
 import { toBookingResponse, toHistoryResponse } from '../utils/bookingMapper.js';
 import { HttpError } from '../utils/httpError.js';
+import { verifyCompletionCode } from './completionCodeService.js';
 
 // -----------------------------------------------------------------------------
 // Helpers
@@ -123,7 +124,11 @@ async function changeBookingStatus({
     newStatus = resolveTransition(action, bookingActor.role, previousStatus); // ---- step 4
 
     if (extraCheck) {
-      await extraCheck(client, lockedBooking); // ---- step 5
+      const verificationError = await extraCheck(client, lockedBooking);
+      if (verificationError) {
+        await client.query('COMMIT');
+        return { verificationError };
+      }
     }
 
     const updated = await updateBookingStatus(client, {
@@ -149,6 +154,9 @@ async function changeBookingStatus({
       changedBy: `${bookingActor.role}:${bookingActor.id}`,
       reason,
     });
+    if (action === BookingAction.COMPLETE || action === BookingAction.CANCEL) {
+      await client.query('DELETE FROM booking_completion_codes WHERE booking_id = $1', [bookingId]);
+    }
 
     // ---- step 7: seat update in the Ride Service.
     // If this throws, the catch block below ROLLS BACK steps 6 (status + history),
@@ -307,12 +315,15 @@ export async function cancelBooking(actor, bookingId, reason) {
 }
 
 /** Driver marks a CONFIRMED booking as COMPLETED (trip done). */
-export async function completeBooking(driverId, bookingId) {
-  return changeBookingStatus({
+export async function completeBooking(driverId, bookingId, code) {
+  const result = await changeBookingStatus({
     bookingId,
     actor: { id: driverId, role: ActorRole.DRIVER },
     action: BookingAction.COMPLETE,
+    extraCheck: (client) => verifyCompletionCode(client, bookingId, code),
   });
+  if (result.verificationError) throw result.verificationError;
+  return result;
 }
 
 // Re-exported so the controller/validator can use the list of statuses.

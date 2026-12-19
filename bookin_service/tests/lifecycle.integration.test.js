@@ -102,6 +102,7 @@ test('full driver flow: list -> details -> accept -> complete', async () => {
   const created = await createAs(P('alice'), 1, 'driver');
   assert.equal(created.status, 201);
   const id = created.body.data.bookingId;
+  assert.equal((await call('POST', `/${id}/completion-code`, passenger)).status, 409);
 
   // D1 shows it as PENDING
   const list = await call('GET', `/driver/requests?rideId=${RIDE}`, DRIVER);
@@ -132,7 +133,27 @@ test('full driver flow: list -> details -> accept -> complete', async () => {
   const again = await call('PATCH', `/${id}/accept`, DRIVER);
   assert.equal(again.status, 409);
 
-  const completed = await call('PATCH', `/${id}/complete`, DRIVER);
+  assert.equal((await call('PATCH', `/${id}/complete`, DRIVER)).status, 400);
+  assert.equal((await call('POST', `/${id}/completion-code`, DRIVER)).status, 404);
+  const issued = await call('POST', `/${id}/completion-code`, passenger);
+  assert.equal(issued.status, 200);
+  const code = issued.body.data.code;
+  assert.match(code, /^\d{6}$/);
+  assert.equal((await call('POST', `/${id}/completion-code`, passenger)).body.data.code, code);
+  const wrong = code === '000000' ? '000001' : '000000';
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    assert.equal((await call('PATCH', `/${id}/complete`, DRIVER, { code: wrong })).status, attempt === 5 ? 429 : 400);
+  }
+  assert.equal((await call('PATCH', `/${id}/complete`, DRIVER, { code })).status, 429);
+  await pool.query("UPDATE booking_completion_codes SET locked_until = NOW() - INTERVAL '1 second', expires_at = NOW() - INTERVAL '1 second' WHERE booking_id = $1", [id]);
+  assert.equal((await call('PATCH', `/${id}/complete`, DRIVER, { code })).status, 409);
+  const renewed = (await call('POST', `/${id}/completion-code`, passenger)).body.data.code;
+  assert.equal((await call('PATCH', `/${id}/complete`, passenger, { code: renewed })).status, 404);
+  const completions = await Promise.all([call('PATCH', `/${id}/complete`, DRIVER, { code: renewed }), call('PATCH', `/${id}/complete`, DRIVER, { code: renewed })]);
+  assert.deepEqual(completions.map(result => result.status).sort(), [200, 409]);
+  const completed = completions.find(result => result.status === 200);
+  assert.equal((await call('POST', `/${id}/completion-code`, passenger)).status, 409);
+  assert.equal((await pool.query('SELECT 1 FROM booking_completion_codes WHERE booking_id = $1', [id])).rowCount, 0);
   assert.equal(completed.body.data.status, 'COMPLETED');
   assert.deepEqual(
     completed.body.data.history.map((h) => h.newStatus),
@@ -252,9 +273,11 @@ test('a failed seat reservation leaves the request pending and retry reserves se
     assert.equal((await call('PATCH', `/${id}/accept`, DRIVER)).status, 409);
     assert.deepEqual(seatDeltas, [-1]);
 
+    assert.equal((await call('POST', `/${id}/completion-code`, passenger)).status, 200);
     const cancelled = await call('PATCH', `/${id}/cancel`, DRIVER, { reason: 'Ride cancelled' });
     assert.equal(cancelled.status, 200);
     assert.equal(cancelled.body.data.cancelledBy, 'DRIVER');
+    assert.equal((await pool.query('SELECT 1 FROM booking_completion_codes WHERE booking_id = $1', [id])).rowCount, 0);
     assert.deepEqual(seatDeltas, [-1, 1]);
   } finally {
     process.env.RIDE_SERVICE_URL = '';

@@ -1,5 +1,7 @@
 
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { revealCompletionCode } from '../services/completionCodeService.js';
 
 import { publishEvent } from '../config/rabbitmq.js';
 
@@ -322,10 +324,18 @@ export const cancelBookingController = asyncHandler(async (req, res) => {
 // PATCH /api/v1/bookings/:bookingId/complete
 // =============================================================================
 
+export const revealCompletionCodeController = asyncHandler(async (req, res) => {
+  const { bookingId } = validate(bookingIdParamSchema, req.params);
+  const data = await revealCompletionCode(String(req.user.id), bookingId);
+  res.set('Cache-Control', 'no-store');
+  return res.json({ success: true, data });
+});
+
 export const completeBookingController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
 
-  const booking = await completeBooking(String(req.user.id), bookingId);
+  const { code } = validate(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
+  const booking = await completeBooking(String(req.user.id), bookingId, code);
 
   // Completing a booking does not release seats.
   await publishBookingNotifications(booking, 'completed');

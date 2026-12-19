@@ -6,6 +6,7 @@ import {
   acceptBookingController,
   cancelBookingController,
   completeBookingController,
+  revealCompletionCodeController,
   getDriverRequestDetailsController,
   getPassengerBookingController,
   listDriverRequestsController,
@@ -42,6 +43,7 @@ router.get('/driver/requests/:bookingId', driverIdentity, getDriverRequestDetail
 router.patch('/:bookingId/accept', driverIdentity, acceptBookingController);
 router.patch('/:bookingId/reject', driverIdentity, rejectBookingController);
 router.patch('/:bookingId/complete', driverIdentity, completeBookingController);
+router.post('/:bookingId/completion-code', driverOrPassengerIdentity, revealCompletionCodeController);
 router.get('/passenger', driverOrPassengerIdentity, listPassangerRequestsController);
 router.get('/bookings/passenger', driverOrPassengerIdentity, listPassangerRequestsController);
 

@@ -1,4 +1,5 @@
 
+import mongoose from 'mongoose';
 import {
   getUserNotifications,
   getUnreadNotifications,
@@ -52,6 +53,9 @@ export async function markAsRead(req, res, next) {
   try {
     const userId = req.user.id;
     const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid notification ID' });
+    }
 
     const notification = await markNotificationAsRead(
       id,

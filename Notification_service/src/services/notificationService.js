@@ -10,7 +10,6 @@ export async function createNotification(notificationData) {
     title,
     body,
     data = {},
-    
   } = notificationData;
 
   if (!eventId || !userId || !type || !title || !body) {
@@ -18,26 +17,18 @@ export async function createNotification(notificationData) {
   }
 
   try {
-  return await Notification.findOneAndUpdate(
-    { eventId, userId },
-    {
-      $setOnInsert: {
-        eventId,
-        userId,
-        type,
-        title,
-        body,
-        data,
+    return await Notification.findOneAndUpdate(
+      { eventId, userId },
+      {
+        $setOnInsert: { eventId, userId, type, title, body, data },
       },
-    },
-    {
-      upsert: true,
-      returnDocument: 'after',
-      runValidators: true,
-      setDefaultsOnInsert: true,
-    }
-  );
-
+      {
+        upsert: true,
+        returnDocument: 'after',
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      }
+    );
   } catch (error) {
     if (error.code !== 11000) throw error;
     const existing = await Notification.findOne({ eventId, userId });

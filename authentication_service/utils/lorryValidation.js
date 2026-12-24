@@ -1,131 +1,108 @@
-import { LORRY_BODY_TYPES, LORRY_LIMITS } from "./lorryConstants.js";
+import { LORRY_BODY_TYPES, LORRY_CATEGORIES, LORRY_LIMITS } from "./lorryConstants.js";
 
 const PLATE_PATTERN = /^[A-Z0-9][A-Z0-9 -]{1,14}$/;
+const CR_PATTERN = /^[A-Z0-9][A-Z0-9 /-]{1,39}$/;
 
 const text = (value) => (value === undefined || value === null ? "" : String(value).trim());
 
+// "light lorry", "Light-Lorry" and "LIGHT LORRY" all match "Light Lorry"
+const key = (s) => text(s).toLowerCase().replace(/[\s_-]+/g, " ");
+const pick = (list, input) => list.find((item) => key(item) === key(input)) ?? null;
+
 // YYYY-MM-DD that is a real calendar day
 function parseDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
 }
 
-// Plain whole numbers only: "5000" yes, "5e3", "-1" and "12abc" no
-function wholeNumber(value, { min, max }) {
+// A positive number as it arrives from FormData: "6.0", "2.4" and 3.5 are fine.
+// "abc", "-1", "0", "1e3" and "3,5" are not.
+function positiveNumber(value, { min, max }, decimals) {
   const s = text(value);
-  if (!/^\d{1,6}$/.test(s)) return null;
+  if (!new RegExp(`^\\d{1,6}(\\.\\d{1,${decimals}})?$`).test(s)) return null;
   const n = Number(s);
   return n >= min && n <= max ? n : null;
 }
 
-// true or false. Missing means false. Anything else is invalid (returns null).
-function readBoolean(value) {
-  if (value === undefined || value === null || value === "") return false;
-  if (value === true || value === "true") return true;
-  if (value === false || value === "false") return false;
-  return null;
-}
+const MEASUREMENTS = [
+  ["overallHeightM", "Overall height (m)"],
+  ["cargoLengthM", "Cargo length (m)"],
+  ["cargoWidthM", "Cargo width (m)"],
+  ["cargoInternalHeightM", "Cargo internal height (m)"],
+];
 
 /*
-  Checks the text fields of a lorry registration (the files are checked in the controller).
+  Checks the text fields of a lorry registration (the photo is checked in the controller).
   Returns { errors, value }:
     errors  { fieldName: "message" }, empty when everything is fine
-    value   the cleaned values, ready to save
+    value   the cleaned values, numbers already converted, ready to save
 */
 export function validateLorryInput(body = {}, now = new Date()) {
   const errors = {};
   const value = {};
 
-  // Registration number (stored as plateNumber, like cars)
+  // Category and body type
+  const category = pick(LORRY_CATEGORIES, body.lorryCategory);
+  if (!text(body.lorryCategory)) errors.lorryCategory = "Lorry category is required";
+  else if (!category) errors.lorryCategory = `Lorry category must be one of: ${LORRY_CATEGORIES.join(", ")}`;
+  else value.lorryCategory = category;
+
+  const bodyType = pick(LORRY_BODY_TYPES, body.bodyType);
+  if (!text(body.bodyType)) errors.bodyType = "Body type is required";
+  else if (!bodyType) errors.bodyType = `Body type must be one of: ${LORRY_BODY_TYPES.join(", ")}`;
+  else value.bodyType = bodyType;
+
+  // Brand and colour
+  for (const [field, label, max] of [["brand", "Brand", 60], ["color", "Colour", 30]]) {
+    const v = text(body[field]);
+    if (!v) errors[field] = `${label} is required`;
+    else if (v.length > max) errors[field] = `${label} must be ${max} characters or fewer`;
+    else value[field] = v;
+  }
+
+  // Registration details: normalized, then checked
   const plate = text(body.plateNumber).toUpperCase().replace(/\s+/g, " ");
   if (!plate) errors.plateNumber = "Registration number is required";
   else if (!PLATE_PATTERN.test(plate)) {
     errors.plateNumber = "Registration number may contain only letters, numbers, spaces and hyphens (2 to 15 characters)";
   } else value.plateNumber = plate;
 
-  // Manufacturer (brand) and model
-  for (const [field, label] of [["brand", "Manufacturer"], ["model", "Model"]]) {
-    const v = text(body[field]);
-    if (!v) errors[field] = `${label} is required`;
-    else if (v.length > 60) errors[field] = `${label} must be 60 characters or fewer`;
-    else value[field] = v;
-  }
+  const cr = text(body.crNumber).toUpperCase().replace(/\s+/g, " ");
+  if (!cr) errors.crNumber = "CR number is required";
+  else if (!CR_PATTERN.test(cr)) {
+    errors.crNumber = "CR number may contain only letters, numbers, spaces, hyphens and slashes (2 to 40 characters)";
+  } else value.crNumber = cr;
 
-  // Manufacturing year
-  const year = wholeNumber(body.year, { min: 1900, max: now.getFullYear() + 1 });
-  if (year === null) errors.year = "Manufacturing year must be a valid year";
-  else value.year = year;
-
-  // Body type: "Curtain side", "curtain-side" and "curtain_side" are all accepted
-  const bodyType = text(body.bodyType).toLowerCase().replace(/[\s-]+/g, "_");
-  if (!bodyType) errors.bodyType = "Body type is required";
-  else if (!LORRY_BODY_TYPES.includes(bodyType)) {
-    errors.bodyType = `Body type must be one of: ${LORRY_BODY_TYPES.join(", ")}`;
-  } else value.bodyType = bodyType;
-
-  // Payload and cargo dimensions (whole numbers, kg and cm)
-  const numbers = [
-    ["maxPayloadKg", "Maximum payload (kg)", LORRY_LIMITS.payloadKg],
-    ["cargoLengthCm", "Cargo length (cm)", LORRY_LIMITS.lengthCm],
-    ["cargoWidthCm", "Cargo width (cm)", LORRY_LIMITS.widthCm],
-    ["cargoHeightCm", "Cargo height (cm)", LORRY_LIMITS.heightCm],
-  ];
-  for (const [field, label, range] of numbers) {
-    const n = wholeNumber(body[field], range);
-    if (n === null) errors[field] = `${label} must be a whole number from ${range.min} to ${range.max}`;
+  // Dimensions in metres (positive numbers, up to 3 decimals)
+  for (const [field, label] of MEASUREMENTS) {
+    const range = LORRY_LIMITS[field];
+    const n = positiveNumber(body[field], range, 3);
+    if (n === null) errors[field] = `${label} must be a positive number, at most ${range.max}`;
     else value[field] = n;
   }
-
-  // Cargo volume: worked out from the dimensions. If the app sends one, it must roughly agree.
-  if (!errors.cargoLengthCm && !errors.cargoWidthCm && !errors.cargoHeightCm) {
-    const computed = Number(((value.cargoLengthCm * value.cargoWidthCm * value.cargoHeightCm) / 1_000_000).toFixed(2));
-    const sent = text(body.cargoVolumeM3);
-    if (!sent) {
-      value.cargoVolumeM3 = computed;
-    } else if (!/^\d{1,3}(\.\d{1,2})?$/.test(sent) || Number(sent) <= 0) {
-      errors.cargoVolumeM3 = "Cargo volume (m³) must be a positive number with at most 2 decimals";
-    } else if (Math.abs(Number(sent) - computed) / computed > 0.15) {
-      errors.cargoVolumeM3 = `Cargo volume does not match the cargo dimensions (about ${computed} m³ expected)`;
-    } else {
-      value.cargoVolumeM3 = Number(sent);
-    }
+  if (value.cargoInternalHeightM !== undefined && value.overallHeightM !== undefined
+    && value.cargoInternalHeightM >= value.overallHeightM) {
+    errors.cargoInternalHeightM = "Cargo internal height must be lower than the overall height";
   }
 
-  // Covered cargo and refrigeration
-  const hasCover = readBoolean(body.hasCover);
-  const hasRefrigeration = readBoolean(body.hasRefrigeration);
-  if (hasCover === null) errors.hasCover = "hasCover must be true or false";
-  else value.hasCover = hasCover;
-  if (hasRefrigeration === null) errors.hasRefrigeration = "hasRefrigeration must be true or false";
-  else value.hasRefrigeration = hasRefrigeration;
+  // Maximum load capacity in kilograms (positive number, up to 2 decimals)
+  const load = positiveNumber(body.maxLoadCapacityKg, LORRY_LIMITS.maxLoadCapacityKg, 2);
+  if (load === null) {
+    errors.maxLoadCapacityKg = `Maximum load capacity (kg) must be a positive number, at most ${LORRY_LIMITS.maxLoadCapacityKg.max}`;
+  } else value.maxLoadCapacityKg = load;
 
-  if (value.hasRefrigeration && value.hasCover === false) {
-    errors.hasCover = "A refrigerated cargo area must be covered";
-  }
-  if (value.bodyType === "refrigerated" && value.hasRefrigeration === false) {
-    errors.hasRefrigeration = "A refrigerated body type needs refrigeration";
-  }
-
-  // Optional fields
-  const crNumber = text(body.crNumber).toUpperCase();
-  if (crNumber) {
-    if (crNumber.length > 40) errors.crNumber = "CR number must be 40 characters or fewer";
-    else value.crNumber = crNumber;
-  }
-
-  const description = text(body.vehicleDescription);
-  if (description.length > 1000) errors.vehicleDescription = "Description must be 1000 characters or fewer";
-  else value.vehicleDescription = description;
-
+  // Document expiry dates: required, real dates, today or later
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  for (const field of ["revenueLicenceExpiry", "insuranceExpiry"]) {
+  for (const [field, label] of [["revenueLicenceExpiry", "Revenue licence expiry"], ["insuranceExpiry", "Insurance expiry"]]) {
     const raw = text(body[field]);
-    if (!raw) continue;
-    const date = parseDate(raw);
-    if (!date) errors[field] = `${field} must be a valid YYYY-MM-DD date`;
-    else if (date < today) errors[field] = `${field} must not be in the past`;
-    else value[field] = date;
+    if (!raw) errors[field] = `${label} is required`;
+    else {
+      const date = parseDate(raw);
+      if (!date) errors[field] = `${label} must be a valid date in the form YYYY-MM-DD`;
+      else if (date < today) errors[field] = `${label} must not be in the past`;
+      else value[field] = date;
+    }
   }
 
   return { errors, value };

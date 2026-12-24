@@ -96,6 +96,7 @@ function validatePayload(body) {
     }
 }
 
+
 export async function publishSelectedRoute(body, userdata) {
     validatePayload(body);
 
@@ -160,12 +161,18 @@ export async function publishSelectedRoute(body, userdata) {
             noOfBookings: 0
         },
 
+        // Prepare the ride.published notification event.
         (savedRide) => ({
             eventId: randomUUID(),
             eventType: 'ride.published',
+            timestamp: new Date().toISOString(),
+
             recipientUserId: String(savedRide.driver_id),
+
             title: 'Ride published successfully',
+
             body: `Your ride from ${savedRide.origin_name} to ${savedRide.destination_name} has been published successfully.`,
+
             data: {
                 rideId: String(savedRide.route_id),
                 origin: savedRide.origin_name,

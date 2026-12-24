@@ -2,59 +2,19 @@ import mongoose from "mongoose";
 
 import {
   LORRY_BODY_TYPES,
-  LORRY_DOCUMENT_TYPES,
-  VERIFICATION_STATUSES,
+  LORRY_CATEGORIES,
+  LORRY_LIMITS,
+  LORRY_STATUSES,
 } from "../utils/lorryConstants.js";
 
-// Passenger seats, luggage space, colour and the licence expiry dates only make sense for
-// cars, vans and SUVs. They stay required for those and are optional for lorries.
-// "this" is the vehicle being validated.
+// Model, year, passenger seats and luggage space are not collected for lorries.
+// They stay required for cars, vans and SUVs. "this" is the vehicle being validated.
 const isLorry = function () {
   return this.vehicleType === "lorry";
 };
 const notLorry = function () {
   return this.vehicleType !== "lorry";
 };
-
-// Lorry-specific specifications
-const lorrySchema = new mongoose.Schema(
-  {
-    bodyType: { type: String, enum: LORRY_BODY_TYPES, required: true },
-    maxPayloadKg: { type: Number, required: true, min: 100, max: 40000 },
-    cargoLengthCm: { type: Number, required: true, min: 100, max: 2000 },
-    cargoWidthCm: { type: Number, required: true, min: 100, max: 300 },
-    cargoHeightCm: { type: Number, required: true, min: 100, max: 400 },
-    cargoVolumeM3: { type: Number, required: true, min: 0.1, max: 240 },
-    hasCover: { type: Boolean, required: true },
-    hasRefrigeration: { type: Boolean, required: true },
-  },
-  { _id: false }
-);
-
-// Public vehicle photos (the same visibility as the existing vehicle photo)
-const photoSchema = new mongoose.Schema(
-  {
-    url: { type: String, required: true, trim: true },
-    publicId: { type: String, required: true },
-    isPrimary: { type: Boolean, default: false },
-  },
-  { _id: false }
-);
-
-// Private documents. There is no public URL: a short-lived signed link is created when needed.
-const documentSchema = new mongoose.Schema(
-  {
-    type: { type: String, enum: LORRY_DOCUMENT_TYPES, required: true },
-    publicId: { type: String, required: true },
-    resourceType: { type: String, required: true }, // "image" (also used for PDFs by Cloudinary)
-    format: { type: String },
-    mimeType: { type: String },
-    sizeBytes: { type: Number },
-    originalName: { type: String },
-    uploadedAt: { type: Date, default: Date.now },
-  },
-  { _id: false }
-);
 
 const vehicleSchema = new mongoose.Schema(
   {
@@ -66,7 +26,8 @@ const vehicleSchema = new mongoose.Schema(
       index: true,
     },
 
-    // Vehicle information
+    // Vehicle information.
+    // "Lorry" from the app is stored as "lorry", like "car" and "van" (lowercase: true).
     vehicleType: {
       type: String,
       enum: ["car", "van", "suv", "other", "lorry"],
@@ -83,23 +44,22 @@ const vehicleSchema = new mongoose.Schema(
 
     model: {
       type: String,
-      required: true,
+      required: notLorry,
       trim: true,
     },
 
     year: {
       type: Number,
-      required: true,
+      required: notLorry,
       min: 1900,
       max: new Date().getFullYear() + 1,
     },
 
     color: {
       type: String,
-      required: notLorry,
+      required: true,
       trim: true,
     },
-
     plateNumber: {
       type: String,
       required: true,
@@ -134,25 +94,24 @@ const vehicleSchema = new mongoose.Schema(
       default: "",
     },
 
-    // Unique when present (see the index below). Optional for lorries.
     crNumber: {
       type: String,
-      required: notLorry,
+      required: true,
       trim: true,
+      unique: true,
     },
 
     revenueLicenceExpiry: {
       type: Date,
-      required: notLorry,
+      required: true,
     },
 
     insuranceExpiry: {
       type: Date,
-      required: notLorry,
+      required: true,
     },
 
-    // Uploaded vehicle photo. For a lorry this is the first (primary) photo, so existing
-    // screens that show one photo keep working.
+    // Uploaded vehicle photo
     vehiclePhotoUrl: {
       type: String,
       required: true,
@@ -165,32 +124,34 @@ const vehicleSchema = new mongoose.Schema(
       select: false,
     },
 
-    // Lorry only 
-    lorry: {
-      type: lorrySchema,
-      required: isLorry,
-      default: undefined, // cars, vans and SUVs have no "lorry" object
-    },
-
-    photos: {
-      type: [photoSchema],
-      default: [],
-    },
-
-    // select: false keeps private document details out of every normal query.
-    // The lorry details API asks for them explicitly with .select("+documents").
-    documents: {
-      type: [documentSchema],
-      select: false,
-      default: [],
-    },
-
-    // Lorries start as "pending". Cars, vans and SUVs have no vehicle-level status yet.
-    verificationStatus: {
+    // Lorry only (cars, vans and SUVs leave these empty) ----------------
+    lorryCategory: {
       type: String,
-      enum: VERIFICATION_STATUSES,
+      enum: LORRY_CATEGORIES,
+      required: isLorry,
+    },
+
+    bodyType: {
+      type: String,
+      enum: LORRY_BODY_TYPES,
+      required: isLorry,
+    },
+
+    overallHeightM: { type: Number, required: isLorry, ...LORRY_LIMITS.overallHeightM },
+    cargoLengthM: { type: Number, required: isLorry, ...LORRY_LIMITS.cargoLengthM },
+    cargoWidthM: { type: Number, required: isLorry, ...LORRY_LIMITS.cargoWidthM },
+    cargoInternalHeightM: { type: Number, required: isLorry, ...LORRY_LIMITS.cargoInternalHeightM },
+
+    // The permanent maximum payload of the lorry. How much of it is offered on one journey
+    // belongs to that journey (Publish journey), never to the vehicle.
+    maxLoadCapacityKg: { type: Number, required: isLorry, ...LORRY_LIMITS.maxLoadCapacityKg },
+
+    // Lorries start as "Pending". Cars, vans and SUVs have no vehicle-level status yet.
+    status: {
+      type: String,
+      enum: LORRY_STATUSES,
       default: function () {
-        return this.vehicleType === "lorry" ? "pending" : undefined;
+        return this.vehicleType === "lorry" ? "Pending" : undefined;
       },
     },
   },
@@ -200,18 +161,6 @@ const vehicleSchema = new mongoose.Schema(
 vehicleSchema.index({ driver: 1, createdAt: -1 });
 
 // Admin review queue: "pending lorries, oldest first"
-vehicleSchema.index({ vehicleType: 1, verificationStatus: 1, createdAt: -1 });
-
-// A CR number must be unique, but only when the vehicle has one. A normal unique index would
-// treat every lorry without a CR number as a duplicate of the others.
-// Created for existing databases by migrations/001-lorry-support.js
-vehicleSchema.index(
-  { crNumber: 1 },
-  {
-    unique: true,
-    name: "crNumber_unique_when_present",
-    partialFilterExpression: { crNumber: { $type: "string" } },
-  }
-);
+vehicleSchema.index({ vehicleType: 1, status: 1, createdAt: -1 });
 
 export default mongoose.model("Vehicle", vehicleSchema);

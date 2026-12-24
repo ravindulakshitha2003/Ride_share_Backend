@@ -112,7 +112,35 @@ export async function findBookingsForPassenger(passengerId, { limit = 10, offset
   return result.rows;
 }
 
+// =============================================================================
+// GET PROFILE IDS FOR A RIDE
+// =============================================================================
 
+/**
+ * Get the passenger IDs for confirmed bookings on a ride.
+ *
+ * The driverId comes from authentication (req.user.id).
+ * This prevents one driver from retrieving another driver's passengers.
+ */
+export async function findRideProfileIds(rideId, driverId) {
+  const result = await pool.query(
+    `SELECT DISTINCT
+        driver_id,
+        passenger_id
+       FROM bookings
+      WHERE ride_id = $1
+        AND driver_id = $2
+        AND status = 'CONFIRMED'`,
+    [rideId, driverId],
+  );
+
+  return {
+    driverId: String(driverId),
+    passengerIds: [
+      ...new Set(result.rows.map((row) => String(row.passenger_id))),
+    ],
+  };
+}
 
 
 

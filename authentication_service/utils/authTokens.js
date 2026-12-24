@@ -17,16 +17,30 @@ export function createSignupToken(email) {
 
 // Returns true only if the token is valid, unexpired, and for this email.
 export function checkSignupToken(token, email) {
-  if (typeof token !== "string" || !token) return false;
+  if (typeof token !== "string" || !token) {
+    console.log("[Signup] Token missing or invalid type");
+    return false;
+  }
 
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
-    return payload.purpose === "signup" && payload.email === email;
-  } catch {
+    const payload = jwt.verify(
+      token,
+      process.env.JWT_SECRET
+    );
+
+    console.log("[Signup] Token validation:", {
+      purposeMatches: payload.purpose === "signup",
+      emailMatches: payload.email === email,
+    });
+
+    return payload.purpose === "signup" &&
+           payload.email === email;
+
+  } catch (error) {
+    console.log("[Signup] JWT error:", error.name);
     return false;
   }
 }
-
 // A fingerprint of the current password hash. Once the password changes,
 // the fingerprint changes, so a reset token works only once.
 function passwordFingerprint(passwordHash) {

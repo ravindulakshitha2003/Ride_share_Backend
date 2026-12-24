@@ -2,23 +2,22 @@ import "dotenv/config";
 import mongoose from "mongoose";
 
 /*
-  Lorry support for the vehicles collection.
+  Lorry support for the vehicles collection. Nothing is deleted or changed in vehicle records.
 
   What it does:
-    1. Removes the old unique index on crNumber (it would treat every lorry without a CR number
-       as a duplicate of the others).
-    2. Creates a unique index on crNumber that only applies when a crNumber exists.
-
-  Safe to run more than once. Nothing is deleted or changed in the vehicle records.
+    1. Removes indexes left over from earlier drafts of the lorry work
+       ("crNumber_unique_when_present" and any index on verificationStatus).
+    2. Makes sure registration numbers (plateNumber) and CR numbers are unique.
+    3. Creates the index used by the admin review queue (pending lorries).
 
     node migrations/001-lorry-support.js --dry-run     shows what it would do
     node migrations/001-lorry-support.js               does it
 
-  Run it once for each environment (development, staging, production).
+  Safe to run more than once. Run it once for each environment (development, staging, production).
 */
 const DRY_RUN = process.argv.includes("--dry-run");
-const OLD_INDEX = "crNumber_1";
-const NEW_INDEX = "crNumber_unique_when_present";
+
+const sameKey = (index, key) => JSON.stringify(index.key) === JSON.stringify(key);
 
 async function main() {
   if (!process.env.MONGO_URI) throw new Error("MONGO_URI is missing from .env");
@@ -29,26 +28,37 @@ async function main() {
 
   const found = await db.listCollections({ name: "vehicles" }).toArray();
   const vehicles = db.collection("vehicles");
-  const indexes = found.length ? await vehicles.indexes() : [];
+  let indexes = found.length ? await vehicles.indexes() : [];
 
-  const old = indexes.find((i) => i.name === OLD_INDEX && !i.partialFilterExpression);
-  if (old) {
-    console.log(`- dropping the old index "${OLD_INDEX}"`);
-    if (!DRY_RUN) await vehicles.dropIndex(OLD_INDEX);
-  } else {
-    console.log(`- old index "${OLD_INDEX}" is not there (already done)`);
+  // 1. Leftovers from earlier drafts
+  const leftovers = indexes.filter(
+    (i) => i.name === "crNumber_unique_when_present" || Object.keys(i.key).includes("verificationStatus")
+  );
+  for (const index of leftovers) {
+    console.log(`- dropping the old index "${index.name}"`);
+    if (!DRY_RUN) await vehicles.dropIndex(index.name);
+  }
+  indexes = indexes.filter((i) => !leftovers.includes(i));
+
+  // 2. Unique registration number and CR number
+  for (const field of ["plateNumber", "crNumber"]) {
+    const key = { [field]: 1 };
+    const existing = indexes.find((i) => sameKey(i, key));
+    if (existing?.unique && !existing.partialFilterExpression) {
+      console.log(`- unique index on ${field} already exists`);
+    } else {
+      console.log(`- creating the unique index on ${field}`);
+      if (!DRY_RUN) await vehicles.createIndex(key, { unique: true });
+    }
   }
 
-  if (!indexes.some((i) => i.name === NEW_INDEX)) {
-    console.log(`- creating the index "${NEW_INDEX}"`);
-    if (!DRY_RUN) {
-      await vehicles.createIndex(
-        { crNumber: 1 },
-        { unique: true, name: NEW_INDEX, partialFilterExpression: { crNumber: { $type: "string" } } }
-      );
-    }
+  // 3. Admin review queue
+  const queue = { vehicleType: 1, status: 1, createdAt: -1 };
+  if (indexes.some((i) => sameKey(i, queue))) {
+    console.log("- review queue index already exists");
   } else {
-    console.log(`- index "${NEW_INDEX}" already exists (already done)`);
+    console.log("- creating the review queue index");
+    if (!DRY_RUN) await vehicles.createIndex(queue);
   }
 
   await mongoose.disconnect();

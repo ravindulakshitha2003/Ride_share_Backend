@@ -13,6 +13,9 @@ import {
   readResetToken,
   resetTokenMatches,
 } from "../utils/authTokens.js";
+import { isGmailAddress, GMAIL_ONLY_MESSAGE } from "../utils/emailRules.js";
+
+import { timingSafeEqual } from 'node:crypto';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -170,6 +173,14 @@ export async function register(req, res, next) {
     ) {
       return res.status(400).json({
         message: "Enter a valid email address",
+      });
+    }
+
+    // Only Gmail addresses are accepted
+    if (!isGmailAddress(normalizedEmail)) {
+      return res.status(400).json({
+        message: GMAIL_ONLY_MESSAGE,
+        code: "GMAIL_ONLY",
       });
     }
 
@@ -385,6 +396,68 @@ export async function getMe(req, res, next) {
   }
 }
 
+// =============================================================================
+// POST /api/v1/users/profiles/batch
+// Retrieve multiple user profiles for the Booking Service.
+// =============================================================================
+
+
+
+export async function getBatchUserProfiles(req, res, next) {
+  try {
+    const { userIds } = req.body ?? {};
+
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'userIds must be a non-empty array',
+      });
+    }
+
+    if (userIds.length > 50) {
+      return res.status(400).json({
+        success: false,
+        message: 'Maximum 50 user IDs allowed',
+      });
+    }
+
+    const validObjectId = /^[a-fA-F0-9]{24}$/;
+
+    if (
+      userIds.some(
+        (id) => typeof id !== 'string' || !validObjectId.test(id),
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid user ID format',
+      });
+    }
+
+    const uniqueIds = [...new Set(userIds)];
+
+    const users = await User.find({
+      _id: { $in: uniqueIds },
+    });
+
+    const profiles = users.map((user) => publicUser(user));
+
+    return res.status(200).json({
+      success: true,
+      data: profiles,
+      count: profiles.length,
+      missingUserIds: uniqueIds.filter(
+        (id) => !profiles.some((profile) => profile.id === id),
+      ),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+
+
 export async function deleteMyAccount(req, res, next) {
   try {
     // Find the authenticated passenger.
@@ -553,6 +626,14 @@ export async function updateMyAccount(req, res, next) {
       }
 
       if (normalizedEmail !== user.email) {
+        // A new email must be a Gmail address (an unchanged email is left alone)
+        if (!isGmailAddress(normalizedEmail)) {
+          return res.status(400).json({
+            message: GMAIL_ONLY_MESSAGE,
+            code: "GMAIL_ONLY",
+          });
+        }
+
         user.email = normalizedEmail;
         user.emailVerified = false;
         emailChanged = true;
@@ -644,6 +725,10 @@ export async function updateMyAccount(req, res, next) {
   }
 }
 
+
+
+
+
 export async function verifyEmail(req, res, next) {
   try {
     const { email } = req.body ?? {};
@@ -688,6 +773,7 @@ export async function verifyEmail(req, res, next) {
     user.emailOtpExpires = undefined;
     user.emailOtpAttempts = 0;
     await user.save();
+    console.log("verified");
 
     return res.status(200).json({
       message: "Email verified",
@@ -921,6 +1007,14 @@ export async function sendSignupCode(req, res, next) {
     if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 254) {
       return res.status(400).json({
         message: "Enter a valid email address",
+      });
+    }
+
+    // Only Gmail addresses are accepted
+    if (!isGmailAddress(normalizedEmail)) {
+      return res.status(400).json({
+        message: GMAIL_ONLY_MESSAGE,
+        code: "GMAIL_ONLY",
       });
     }
 

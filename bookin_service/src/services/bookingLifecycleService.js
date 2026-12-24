@@ -45,6 +45,7 @@ import { getRideById, updateRideSeats } from '../clients/rideServiceClient.js';
 import { publishBookingStatusChanged } from '../events/bookingEvents.js';
 import { toBookingResponse, toHistoryResponse } from '../utils/bookingMapper.js';
 import { HttpError } from '../utils/httpError.js';
+import { verifyCompletionCode } from './completionCodeService.js';
 
 // -----------------------------------------------------------------------------
 // Helpers
@@ -101,6 +102,7 @@ async function changeBookingStatus({
 }) {
   const client = await pool.connect(); // one dedicated DB connection for the transaction
   let lockedBooking;
+  let bookingActor = actor;
   let previousStatus;
   let newStatus;
   let undoRideSync = null;
@@ -113,13 +115,20 @@ async function changeBookingStatus({
       throw new HttpError(404, 'Booking not found', { code: 'BOOKING_NOT_FOUND' });
     }
 
-    assertActorOwnsBooking(lockedBooking, actor); // ---- step 3
+    if (action === BookingAction.CANCEL && lockedBooking.passenger_id === actor.id) {
+      bookingActor = { id: actor.id, role: ActorRole.PASSENGER };
+    }
+    assertActorOwnsBooking(lockedBooking, bookingActor); // ---- step 3
 
     previousStatus = lockedBooking.status;
-    newStatus = resolveTransition(action, actor.role, previousStatus); // ---- step 4
+    newStatus = resolveTransition(action, bookingActor.role, previousStatus); // ---- step 4
 
     if (extraCheck) {
-      await extraCheck(client, lockedBooking); // ---- step 5
+      const verificationError = await extraCheck(client, lockedBooking);
+      if (verificationError) {
+        await client.query('COMMIT');
+        return { verificationError };
+      }
     }
 
     const updated = await updateBookingStatus(client, {
@@ -128,7 +137,7 @@ async function changeBookingStatus({
       fromStatus: previousStatus,
       toStatus: newStatus,
       reason,
-      cancelledBy: action === BookingAction.CANCEL ? actor.role : null,
+      cancelledBy: action === BookingAction.CANCEL ? bookingActor.role : null,
     });
 
     if (!updated) {
@@ -142,9 +151,12 @@ async function changeBookingStatus({
       bookingId,
       previousStatus,
       newStatus,
-      changedBy: `${actor.role}:${actor.id}`, // e.g. "DRIVER:11111111-1111-4111-8111-111111111111"
+      changedBy: `${bookingActor.role}:${bookingActor.id}`,
       reason,
     });
+    if (action === BookingAction.COMPLETE || action === BookingAction.CANCEL) {
+      await client.query('DELETE FROM booking_completion_codes WHERE booking_id = $1', [bookingId]);
+    }
 
     // ---- step 7: seat update in the Ride Service.
     // If this throws, the catch block below ROLLS BACK steps 6 (status + history),
@@ -188,12 +200,12 @@ async function changeBookingStatus({
     booking: lockedBooking,
     previousStatus,
     newStatus,
-    changedBy: actor,
+    changedBy: bookingActor,
     reason,
   });
 
   // Return the fresh full booking so the app can update the screen at once.
-  return loadBookingView(bookingId, actor);
+  return loadBookingView(bookingId, bookingActor);
 }
 
 // =============================================================================
@@ -303,12 +315,15 @@ export async function cancelBooking(actor, bookingId, reason) {
 }
 
 /** Driver marks a CONFIRMED booking as COMPLETED (trip done). */
-export async function completeBooking(driverId, bookingId) {
-  return changeBookingStatus({
+export async function completeBooking(driverId, bookingId, code) {
+  const result = await changeBookingStatus({
     bookingId,
     actor: { id: driverId, role: ActorRole.DRIVER },
     action: BookingAction.COMPLETE,
+    extraCheck: (client) => verifyCompletionCode(client, bookingId, code),
   });
+  if (result.verificationError) throw result.verificationError;
+  return result;
 }
 
 // Re-exported so the controller/validator can use the list of statuses.

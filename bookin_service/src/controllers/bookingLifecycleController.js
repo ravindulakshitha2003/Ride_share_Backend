@@ -1,4 +1,7 @@
+
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { revealCompletionCode } from '../services/completionCodeService.js';
 
 import { publishEvent } from '../config/rabbitmq.js';
 
@@ -20,6 +23,7 @@ import {
   reasonBodySchema,
   validate,
 } from '../validators/bookingLifecycleValidator.js';
+
 import { getRideProfiles } from '../services/rideProfilesService.js';
 
 // =============================================================================
@@ -130,22 +134,26 @@ async function publishBookingNotifications(booking, action) {
     return;
   }
 
+  // Common booking data. All existing fields are preserved.
   const data = toBookingEventData(booking);
   const timestamp = new Date().toISOString();
 
+  // Each recipient gets their own role.
   const recipients = [
     {
       recipientUserId: data.passengerId,
+      role: 'PASSENGER',
       content: notification.passenger,
     },
     {
       recipientUserId: data.driverId,
+      role: 'DRIVER',
       content: notification.driver,
     },
   ];
 
   const results = await Promise.allSettled(
-    recipients.map(async ({ recipientUserId, content }) => {
+    recipients.map(async ({ recipientUserId, role, content }) => {
       const event = {
         eventId: randomUUID(),
         eventType: notification.eventType,
@@ -153,13 +161,18 @@ async function publishBookingNotifications(booking, action) {
         recipientUserId,
         title: content.title,
         body: content.body,
-        data,
+
+        // Preserve all booking fields and add the recipient role.
+        data: {
+          ...data,
+          role,
+        },
       };
 
       await publishEvent(notification.routingKey, event);
 
       console.log(
-        `[notifications] Published ${notification.routingKey} for booking ${data.bookingId} to ${recipientUserId}`,
+        `[notifications] Published ${notification.routingKey} for booking ${data.bookingId} to ${recipientUserId} (${role})`,
       );
     }),
   );
@@ -221,15 +234,11 @@ export const getPassengerBookingController = asyncHandler(async (req, res) => {
   });
 });
 
-
-// ✅✅✅✅✅✅✅✅✅✅✅
-
 // =============================================================================
 // GET /api/v1/bookings/passenger
 // =============================================================================
 
 export const listPassangerRequestsController = asyncHandler(async (req, res) => {
- 
   const bookings = await findBookingsForPassenger(req.user.id);
 
   return res.json({
@@ -240,11 +249,6 @@ export const listPassangerRequestsController = asyncHandler(async (req, res) => 
     },
   });
 });
-
-
-
-
-
 
 // =============================================================================
 // PATCH /api/v1/bookings/:bookingId/accept
@@ -320,10 +324,18 @@ export const cancelBookingController = asyncHandler(async (req, res) => {
 // PATCH /api/v1/bookings/:bookingId/complete
 // =============================================================================
 
+export const revealCompletionCodeController = asyncHandler(async (req, res) => {
+  const { bookingId } = validate(bookingIdParamSchema, req.params);
+  const data = await revealCompletionCode(String(req.user.id), bookingId);
+  res.set('Cache-Control', 'no-store');
+  return res.json({ success: true, data });
+});
+
 export const completeBookingController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
 
-  const booking = await completeBooking(String(req.user.id), bookingId);
+  const { code } = validate(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
+  const booking = await completeBooking(String(req.user.id), bookingId, code);
 
   // Completing a booking does not release seats.
   await publishBookingNotifications(booking, 'completed');
@@ -341,8 +353,7 @@ export const completeBookingController = asyncHandler(async (req, res) => {
 // =============================================================================
 
 export const getRideProfilesController = asyncHandler(async (req, res) => {
-  const { rideId ,driverId  } = req.params;
-
+  const { rideId, driverId } = req.params;
 
   if (!rideId || !String(rideId).trim()) {
     return res.status(400).json({

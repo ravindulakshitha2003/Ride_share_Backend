@@ -10,34 +10,31 @@ export async function createNotification(notificationData) {
     title,
     body,
     data = {},
-    
   } = notificationData;
 
   if (!eventId || !userId || !type || !title || !body) {
     throw new Error("Required notification fields are missing");
   }
 
-  const notification = await Notification.findOneAndUpdate(
-    { eventId, userId },
-    {
-      $setOnInsert: {
-        eventId,
-        userId,
-        type,
-        title,
-        body,
-        data,
+  try {
+    return await Notification.findOneAndUpdate(
+      { eventId, userId },
+      {
+        $setOnInsert: { eventId, userId, type, title, body, data },
       },
-    },
-    {
-      upsert: true,
-      new: true,
-      runValidators: true,
-      setDefaultsOnInsert: true,
-    }
-  );
-
-  return notification;
+      {
+        upsert: true,
+        returnDocument: 'after',
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      }
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const existing = await Notification.findOne({ eventId, userId });
+    if (!existing) throw error;
+    return existing;
+  }
 }
 
 // 2. Get all notifications for a user
@@ -46,14 +43,16 @@ export async function getUserNotifications(
   page = 1,
   limit = 20
 ) {
-  page = Math.max(1, Number(page) || 1);
-  limit = Math.min(100, Math.max(1, Number(limit) || 20));
+  const parsedPage = Number(page);
+  const parsedLimit = Number(limit);
+  page = Number.isSafeInteger(parsedPage) ? Math.max(1, parsedPage) : 1;
+  limit = Number.isSafeInteger(parsedLimit) ? Math.min(100, Math.max(1, parsedLimit)) : 20;
 
-  const skip = (page - 1) * limit;
+  const skip = Math.min(Number.MAX_SAFE_INTEGER, (page - 1) * limit);
 
   const [notifications, total] = await Promise.all([
     Notification.find({ userId })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit),
 
@@ -76,7 +75,7 @@ export async function getUnreadNotifications(userId) {
   return Notification.find({
     userId,
     readAt: null,
-  }).sort({ createdAt: -1 });
+  }).sort({ createdAt: -1, _id: -1 });
 }
 
 // 4. Mark one notification as read
@@ -84,19 +83,21 @@ export async function markNotificationAsRead(
   notificationId,
   userId
 ) {
-  return Notification.findOneAndUpdate(
+  const updated = await Notification.findOneAndUpdate(
     {
       _id: notificationId,
       userId,
+      readAt: null,
     },
     {
       $set: { readAt: new Date() },
     },
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     }
   );
+  return updated ?? Notification.findOne({ _id: notificationId, userId });
 }
 
 // 5. Mark all notifications as read

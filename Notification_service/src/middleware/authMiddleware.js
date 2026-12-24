@@ -14,7 +14,7 @@ export function requireAuth(req, res, next) {
 
     const payload = jwt.verify(token, process.env.JWT_SECRET);
    
-    if (!payload.sub) {
+    if (typeof payload.sub !== 'string' || !payload.sub.trim() || payload.purpose) {
       return res.status(401).json({
         message: "Invalid authentication token",
       });

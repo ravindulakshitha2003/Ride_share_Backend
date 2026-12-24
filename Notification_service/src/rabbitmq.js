@@ -3,8 +3,6 @@ import amqp from 'amqplib';
 
 import { createNotification } from './services/notificationService.js';
 
-const exchange = process.env.RABBITMQ_EXCHANGE || 'rideshare.events';
-const queue = process.env.RABBITMQ_QUEUE || 'notification.events';
 
 // Same exchange, same queue, same topic bindings.
 const routingPatterns = ['ride.*', 'booking.*'];
@@ -105,7 +103,7 @@ function isValidBookingNotification(event, routingKey) {
     const isDriver =
         event.recipientUserId === event.data.driverId;
 
-    if (!isPassenger && !isDriver) return false;
+    if (isPassenger === isDriver) return false;
 
     return event.data.status === definition.expectedStatus;
 }
@@ -161,7 +159,7 @@ function isValidRideRequestEvent(event) {
 // EVENT CLASSIFICATION
 // =============================================================================
 
-function validateIncomingEvent(event, routingKey) {
+export function validateIncomingEvent(event, routingKey) {
 
     // 1. Driver publishes a ride.
     if (routingKey === 'ride.published') {
@@ -202,12 +200,19 @@ function validateIncomingEvent(event, routingKey) {
 // BUILD NOTIFICATION DATA
 // =============================================================================
 
-function getNotificationData(event) {
-    const data = { ...(event.data || {}) };
+// Prevent private verification credentials from entering notification data.
+function omitPrivateFields(value) {
+    if (Array.isArray(value)) return value.map(omitPrivateFields);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value)
+        .filter(([key]) => !/^(otp|otpcode|completioncode|verificationcode|code|nonce|secret|token|accesstoken|refreshtoken|password)$/i.test(key.replace(/_/g, '')))
+        .map(([key, item]) => [key, omitPrivateFields(item)]));
+}
 
-    // booking.created only: tell the app which side this copy is for.
-    // ride.published and the other event types are left unchanged.
-    if (event.eventType === 'booking.created') {
+export function getNotificationData(event) {
+    const data = omitPrivateFields(event.data || {});
+
+    if (Object.hasOwn(BOOKING_NOTIFICATION_TYPES, event.eventType)) {
         data.role =
             event.recipientUserId === data.driverId
                 ? 'DRIVER'
@@ -227,177 +232,58 @@ function getNotificationData(event) {
 // START RABBITMQ CONSUMER
 // =============================================================================
 
-export async function startEventConsumer() {
-    const connection = await amqp.connect(process.env.RABBITMQ_URL);
-
-    const channel = await connection.createChannel();
-
-    await channel.assertExchange(exchange, 'topic', {
-        durable: true,
-    });
-
-    await channel.assertQueue(queue, {
-        durable: true,
-    });
-
-    // Bind the same queue to both event patterns.
-    for (const pattern of routingPatterns) {
-        await channel.bindQueue(queue, exchange, pattern);
+export async function handleDelivery(channel, message, persist = createNotification) {
+    if (!message) return;
+    let event;
+    try {
+        event = JSON.parse(message.content.toString('utf8'));
+    } catch {
+        channel.nack(message, false, false);
+        return;
     }
+    const validation = validateIncomingEvent(event, message.fields.routingKey);
+    if (!validation.valid) {
+        channel.nack(message, false, false);
+        return;
+    }
+    if (validation.type === 'domain') {
+        channel.ack(message);
+        return;
+    }
+    try {
+        await persist({ eventId: event.eventId, ...getNotificationData(event) });
+    } catch (error) {
+        console.error('[notification] Could not save notification:', error.name);
+        channel.nack(message, false, true);
+        return;
+    }
+    channel.ack(message);
+}
 
-    await channel.prefetch(10);
-
-    await channel.consume(
-        queue,
-        async (message) => {
-            if (!message) return;
-
-            const routingKey = message.fields.routingKey;
-
-            console.log('\n====================================');
-            console.log('[notification] RabbitMQ message received');
-            console.log('Routing Key:', routingKey);
-
-            let event;
-
-            // 1. Parse message.
-            try {
-                event = JSON.parse(
-                    message.content.toString('utf8')
-                );
-            } catch (error) {
-                console.error(
-                    '[notification] Invalid event JSON:',
-                    error.message
-                );
-
-                channel.nack(message, false, false);
-                return;
-            }
-
-            console.log('Event ID:', event.eventId);
-            console.log('Event Type:', event.eventType);
-
-            // 2. Validate event according to its routing key.
-            const validation = validateIncomingEvent(
-                event,
-                routingKey
-            );
-
-            console.log('Validation result:', validation);
-
-            if (!validation.valid) {
-                console.error(
-                    '[notification] Invalid event for routing key:',
-                    routingKey
-                );
-
-                console.dir(event, { depth: null });
-
-                channel.nack(message, false, false);
-                return;
-            }
-
-            // 3. Domain events are not stored as notifications.
-            if (validation.type === 'domain') {
-                console.log(
-                    '[notification] Valid domain event; no notification created.'
-                );
-
-                channel.ack(message);
-
-                console.log('Message acknowledged');
-                console.log('====================================\n');
-
-                return;
-            }
-
-            // 4. Store notification.
-            try {
-                const notificationData = getNotificationData(event);
-
-                if (!isNonEmptyString(notificationData.userId)) {
-                    console.error(
-                        '[notification] Recipient is missing.'
-                    );
-
-                    channel.nack(message, false, false);
-                    return;
-                }
-
-                await createNotification({
-                    eventId: event.eventId,
-                    userId: notificationData.userId,
-                    type: notificationData.type,
-                    title: notificationData.title,
-                    body: notificationData.body,
-                    data: notificationData.data,
-                   
-                });
-
-                console.log(
-                    '[notification] Notification saved successfully'
-                );
-
-                console.log('Recipient:', notificationData.userId);
-                console.log('Title:', notificationData.title);
-                console.log('Notification Type:', notificationData.type);
-
-                // Acknowledge after the MongoDB write succeeds.
-                channel.ack(message);
-
-                console.log('Message acknowledged');
-                console.log('====================================\n');
-
-            } catch (error) {
-                console.error(
-                    '[notification] Could not save notification:',
-                    error.message
-                );
-
-                // Requeue temporary database/processing failures.
-                channel.nack(message, false, true);
-
-                console.log('Message requeued');
-                console.log('====================================\n');
-            }
-        },
-        {
-            noAck: false,
+export async function startEventConsumer({
+    url = process.env.RABBITMQ_URL,
+    exchange = process.env.RABBITMQ_EXCHANGE || 'rideshare.events',
+    queue = process.env.RABBITMQ_QUEUE || 'notification.events',
+    connect = amqp.connect,
+    persist = createNotification,
+} = {}) {
+    const connection = await connect(url);
+    try {
+        const channel = await connection.createChannel();
+        await channel.assertExchange(exchange, 'topic', { durable: true });
+        await channel.assertQueue(queue, { durable: true });
+        for (const pattern of routingPatterns) {
+            await channel.bindQueue(queue, exchange, pattern);
         }
-    );
-
-    console.log(
-        `[notification] Listening on exchange "${exchange}"`
-    );
-
-    console.log(
-        `[notification] Routing patterns: ${routingPatterns.join(', ')}`
-    );
-
-    console.log(
-        `[notification] Queue: ${queue}`
-    );
-
-    connection.on('error', (error) => {
-        console.error(
-            '[notification] RabbitMQ connection error:',
-            error.message
-        );
-    });
-
-    connection.on('close', () => {
-        console.error(
-            '[notification] RabbitMQ connection closed'
-        );
-    });
-
-    channel.on('error', (error) => {
-        console.error(
-            '[notification] RabbitMQ channel error:',
-            error.message
-        );
-    });
-
-    return { connection, channel };
+        await channel.prefetch(10);
+        await channel.consume(queue, message => handleDelivery(channel, message, persist), { noAck: false });
+        connection.on('error', error => console.error('[notification] RabbitMQ connection error:', error.message));
+        connection.on('close', () => console.error('[notification] RabbitMQ connection closed'));
+        channel.on('error', error => console.error('[notification] RabbitMQ channel error:', error.message));
+        console.log('[notification] Listening on exchange', exchange, 'queue', queue);
+        return { connection, channel };
+    } catch (error) {
+        await connection.close();
+        throw error;
+    }
 }

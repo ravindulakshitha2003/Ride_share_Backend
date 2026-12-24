@@ -132,7 +132,10 @@
     "wrappy": "^1.0.2"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test tests/bookingNotification.test.js tests/consumer.test.js",
+    "test:integration": "node --test tests/mongo.integration.js",
+    "test:rabbitmq": "node --test tests/rabbitmq.integration.js",
+    "test:producers": "node --test tests/producer.integration.js",
     "start": "node src/index.js",
     "dev": "nodemon src/index.js"
   },

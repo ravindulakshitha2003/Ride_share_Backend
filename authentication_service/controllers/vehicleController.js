@@ -4,11 +4,8 @@ import Vehicle from "../models/Vehicle.js";
 import Driver from "../models/Driver.js";
 import cloudinary from "../cloudinary.js";
 
-import { toLorryResponse } from "../utils/lorryResponse.js";
 import { parseVehicleTypeFilter } from "../utils/vehicleDetails.js";
 
-const toResponse = (vehicle) =>
-  vehicle.vehicleType === "lorry" ? toLorryResponse(vehicle) : vehicle;
 // LORRY: lorry registration has its own controller, validation and response shape
 import { registerLorry } from "./lorryController.js";
 import { toVehicleResponse } from "../utils/lorryResponse.js";
@@ -247,53 +244,38 @@ export async function registerVehicle(req, res, next) {
   }
 }
 
-// Get all vehicles belonging to the logged-in driver.
-// Optional filter (Developer 03): GET /api/vehicles/me?type=lorry
-// returns only the driver's lorries. Without ?type it works exactly as before.
+// List only the authenticated driver's vehicles, supporting aggregate and individual type filters.
 export async function getMyVehicles(req, res, next) {
   try {
-    // Check the filter first, so a bad value never reaches the database.
-    const { type, error } = parseVehicleTypeFilter(req.query);
-
-    if (error) {
-      return res.status(400).json({
-        message: error,
-// LORRY: optional ?type=lorry | passenger | all (default: all).
-// Lorries are returned in the app's shape, other vehicles exactly as before.
-export async function getMyVehicles(req, res, next) {
-  try {
-    if (!isValidVehicleTypeParam(req.query.type)) {
-      return res.status(400).json({
-        message: "type must be lorry, passenger or all",
-      });
+    const rawType = req.query.type;
+    const requestedType = typeof rawType === "string" ? rawType.trim().toLowerCase() : rawType;
+    let typeFilter;
+    if (isValidVehicleTypeParam(requestedType)) {
+      typeFilter = vehicleTypeFilter(requestedType);
+    } else {
+      const { type, error } = parseVehicleTypeFilter({ type: requestedType });
+      if (error) {
+        return res.status(400).json({
+          message: "type must be all, passenger, car, van, suv, other or lorry",
+        });
+      }
+      typeFilter = type ? { vehicleType: type } : {};
     }
 
     const driver = await findMyDriver(req.user.id);
-
     if (!driver) {
-      return res.status(404).json({
-        message: "Driver profile not found",
-      });
+      return res.status(404).json({ message: "Driver profile not found" });
     }
 
-    // Always limited to this driver's vehicles; add the type only when given.
-    const filter = { driver: driver._id };
-
-    if (type) {
-      filter.vehicleType = type;
-    }
-
-    const vehicles = await Vehicle.find(filter).sort({ createdAt: -1 });
     const vehicles = await Vehicle.find({
       driver: driver._id,
-      ...vehicleTypeFilter(req.query.type),
+      ...typeFilter,
     }).sort({ createdAt: -1 });
 
     return res.status(200).json({
       count: vehicles.length,
       vehicles: vehicles.map(toVehicleResponse),
     });
-
   } catch (error) {
     next(error);
   }

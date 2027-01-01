@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "test:unit": "node --test tests/bookingStatus.test.js",
+    "test:unit": "node --test tests/bookingStatus.test.js tests/bookingRequestDetails.test.js",
     "test:integration": "node --test --test-concurrency=1 tests/lifecycle.integration.test.js",
     "test": "npm run test:unit"
   },

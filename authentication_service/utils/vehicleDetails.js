@@ -73,6 +73,25 @@ export function toVehicleDetailsResponse(vehicle) {
   }
 
   const body = toLorryResponse(v);
+  // Older lorry records use a nested details shape. Keep that response compatible
+  // while retaining the current flat lorry fields and excluding private asset IDs.
+  if (v.lorry) {
+    body.id = String(v._id);
+    body.vehicleType = "lorry";
+    body.lorry = {
+      bodyType: v.lorry.bodyType,
+      maxPayloadKg: v.lorry.maxPayloadKg,
+      cargoLengthCm: v.lorry.cargoLengthCm,
+      cargoWidthCm: v.lorry.cargoWidthCm,
+      cargoHeightCm: v.lorry.cargoHeightCm,
+      cargoVolumeM3: v.lorry.cargoVolumeM3,
+      hasCover: v.lorry.hasCover,
+      hasRefrigeration: v.lorry.hasRefrigeration,
+    };
+    body.verificationStatus = v.verificationStatus;
+    body.photos = (v.photos || []).map(photo => ({ url: photo.url, isPrimary: photo.isPrimary }));
+    body.documents = (v.documents || []).map(doc => ({ type: doc.type, mimeType: doc.mimeType }));
+  }
 
   // Add a human-readable name for each document, e.g. "Revenue licence",
   // so the details page does not need its own copy of the labels.

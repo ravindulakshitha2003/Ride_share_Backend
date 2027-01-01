@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 
 import { publishEvent } from '../config/rabbitmq.js';
 import { createBooking } from '../services/bookingService.js';
-import { getRideById } from '../clients/rideServiceClient.js';
+import { getRideById, verifyBookingMatch } from '../clients/rideServiceClient.js';
 import { createBookingSchema } from '../validators/bookingValidator.js';
 
+// Validate the selected ride and store the server quote before publishing creation events.
 export async function createBookingController(req, res, next) {
   try {
     // 1. Validate the incoming request.
@@ -57,6 +58,27 @@ export async function createBookingController(req, res, next) {
       });
     }
 
+    if (ride.status && ride.status !== 'PUBLISHED') {
+      return res.status(409).json({ success: false, code: 'RIDE_UNAVAILABLE', message: 'Ride is no longer available.' });
+    }
+    if (ride.driverId && parsed.data.matchedJourney.matchId !== parsed.data.rideId) {
+      return res.status(400).json({ success: false, message: 'Selected match does not belong to this ride.' });
+    }
+    const fare = ride.fare ?? null;
+    if (!fare && ride.driverId) {
+      return res.status(502).json({ success: false, message: 'Ride fare is unavailable.' });
+    }
+    const expected = parsed.data.expectedFare;
+    if (fare && expected && (Number(expected.perSeat) !== Number(fare.perSeat) || expected.currency !== fare.currency)) {
+      return res.status(409).json({ success: false, code: 'FARE_CHANGED', message: 'The fare has changed. Review the updated price.', data: { fare } });
+    }
+    if (ride.driverId) {
+      if (ride.departureAt && new Date(ride.departureAt).getTime() <= Date.now()) {
+        return res.status(409).json({ success: false, code: 'RIDE_UNAVAILABLE', message: 'Ride has already departed.' });
+      }
+      await verifyBookingMatch(parsed.data.rideId, parsed.data.passengerJourney, parsed.data.matchedJourney);
+    }
+    parsed.data.fare = fare;
     parsed.data.driverId = driverId;
 
     // 5. Create booking in PostgreSQL.
@@ -162,7 +184,7 @@ export async function createBookingController(req, res, next) {
     return res.status(201).json({
       success: true,
       message: 'Booking request created successfully',
-      data: bookingData,
+      data: { ...bookingData, fare },
     });
   } catch (error) {
     console.error('Create booking controller error:', error);

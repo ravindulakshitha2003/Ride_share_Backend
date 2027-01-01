@@ -57,7 +57,7 @@ export async function getRideById(rideId) {
   try {
     response = await fetch(`${baseUrl}/api/v1/rides/${encodeURIComponent(rideId)}`, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'X-Booking-Service-Token': process.env.BOOKING_RIDE_SERVICE_TOKEN || '' },
     });
   } catch (error) {
     console.error('[rideServiceClient] GET ride failed:', error.message);
@@ -93,7 +93,7 @@ function normaliseRide(rideId, body) {
     ride?.total_seats ??
     ride?.seats;
 
-  if (!driverId) {
+  if (String(ride?.route_id ?? ride?.rideId ?? rideId) !== String(rideId) || !driverId) {
     throw new HttpError(502, 'Ride service returned a ride without a driver', {
       code: 'RIDE_SERVICE_BAD_RESPONSE',
     });
@@ -104,7 +104,15 @@ function normaliseRide(rideId, body) {
     driverId: String(driverId).toLowerCase(),
     // Seats STILL FREE on the ride (the Ride Service already subtracts every
     // accepted booking). null = unknown -> the seat-capacity check is skipped.
-    availableSeats: Number.isFinite(Number(seats)) ? Number(seats) : null,
+    availableSeats: seats != null && Number.isFinite(Number(seats)) ? Number(seats) : null,
+    status: ride.status,
+    fare: Number(ride.price_per_seat ?? ride.pricePerSeat) > 0 && ride.currency
+      ? { perSeat: Number(ride.price_per_seat ?? ride.pricePerSeat).toFixed(2), currency: ride.currency }
+      : null,
+    origin: { name: ride.origin_name, latitude: ride.origin_latitude == null ? null : Number(ride.origin_latitude), longitude: ride.origin_longitude == null ? null : Number(ride.origin_longitude) },
+    destination: { name: ride.destination_name, latitude: ride.destination_latitude == null ? null : Number(ride.destination_latitude), longitude: ride.destination_longitude == null ? null : Number(ride.destination_longitude) },
+    departureAt: ride.departure_at ?? null,
+    routeGeometry: ride.route_geometry ?? null,
   };
 }
 
@@ -131,7 +139,7 @@ export async function updateRideSeats(rideId, delta) {
     response = await fetch(`${baseUrl}/api/v1/rides/${encodeURIComponent(rideId)}/seats`, {
       method: 'PATCH',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Booking-Service-Token': process.env.BOOKING_RIDE_SERVICE_TOKEN || '' },
       body: JSON.stringify({ delta }),
     });
   } catch (error) {
@@ -157,4 +165,31 @@ export async function updateRideSeats(rideId, delta) {
   }
 
   console.log('[rideServiceClient] seat update OK for ride', rideId);
+}
+
+// Verify the selected walking meeting points against the Ride Service's actual route projection.
+export async function verifyBookingMatch(rideId, passengerJourney, matchedJourney) {
+  const baseUrl = getBaseUrl();
+  if (!baseUrl) return;
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/api/v1/rides/${encodeURIComponent(rideId)}/match`, {
+      method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', 'X-Booking-Service-Token': process.env.BOOKING_RIDE_SERVICE_TOKEN || '' },
+      body: JSON.stringify({ passengerJourney, matchedJourney }),
+    });
+  } catch {
+    throw new HttpError(502, 'Ride match validation unavailable', { code: 'RIDE_SERVICE_UNAVAILABLE' });
+  }
+  if (response.status === 400 || response.status === 409 || response.status === 404) {
+    throw new HttpError(409, 'Pickup or drop-off no longer matches the selected ride. Search again.', { code: 'MATCH_CHANGED' });
+  }
+  if (!response.ok) throw new HttpError(502, 'Ride match validation unavailable', { code: 'RIDE_SERVICE_UNAVAILABLE' });
+  const { data } = await response.json();
+  if (matchedJourney.pickupMode === 'WALK_TO_ROUTE') matchedJourney.pickupWalkDistanceM = data.pickupWalkDistanceM;
+  if (matchedJourney.dropoffMode === 'WALK_TO_ROUTE') matchedJourney.dropoffWalkDistanceM = data.dropoffWalkDistanceM;
+  if (matchedJourney.pickupMode === 'WALK_TO_ROUTE' && matchedJourney.dropoffMode === 'WALK_TO_ROUTE') {
+    matchedJourney.extraDistanceM = 0;
+    matchedJourney.extraDurationSeconds = 0;
+  }
 }

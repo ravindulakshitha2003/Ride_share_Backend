@@ -42,6 +42,7 @@ import {
   updateBookingStatus,
 } from '../repositories/bookingLifecycleRepository.js';
 import { getRideById, updateRideSeats } from '../clients/rideServiceClient.js';
+import { enrichDriverBooking, enrichDriverBookings } from './driverBookingViewService.js';
 import { publishBookingStatusChanged } from '../events/bookingEvents.js';
 import { toBookingResponse, toHistoryResponse } from '../utils/bookingMapper.js';
 import { HttpError } from '../utils/httpError.js';
@@ -215,12 +216,13 @@ async function changeBookingStatus({
 /** D1 - Incoming requests list for a driver. */
 export async function listDriverBookings(driverId, query) {
   const rows = await findBookingsForDriver(driverId, query);
-  return rows.map(toBookingResponse);
+  return enrichDriverBookings(rows.map(toBookingResponse));
 }
 
 /** D2 - Request details for a driver. */
 export async function getDriverBookingDetails(driverId, bookingId) {
-  return loadBookingView(bookingId, { id: driverId, role: ActorRole.DRIVER });
+  const booking = await loadBookingView(bookingId, { id: driverId, role: ActorRole.DRIVER });
+  return enrichDriverBooking(booking);
 }
 
 /** Passenger view of their own booking (handy for the passenger "status" screen). */

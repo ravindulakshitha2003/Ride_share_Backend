@@ -1,5 +1,6 @@
 import { pool } from '../config/db.js';
 
+// Insert the original request and authoritative quote in the booking transaction.
 export async function insertBooking(client, booking) {
   const query = `
     INSERT INTO bookings (
@@ -23,7 +24,7 @@ export async function insertBooking(client, booking) {
       extra_distance_m,
       extra_duration_seconds,
       status,
-      driver_id -- added for booking lifecycle
+      driver_id, fare_per_seat, fare_currency, requested_travel_date, requested_travel_time, requested_travel_timezone
     )
     VALUES (
       $1, $2, $3, $4, $5,
@@ -35,7 +36,7 @@ export async function insertBooking(client, booking) {
       $17,
       ST_SetSRID(ST_MakePoint($18, $19), 4326)::geography,
       $20, $21, $22, $23, 'PENDING',
-      $24 -- driver_id
+      $24, $25, $26, $27, $28, $29
     )
     RETURNING
       booking_id,
@@ -72,7 +73,12 @@ export async function insertBooking(client, booking) {
     booking.dropoffWalkDistanceM,
     booking.extraDistanceM,
     booking.extraDurationSeconds,
-    booking.driverId ?? null, // $24 - added for booking lifecycle
+    booking.driverId ?? null,
+    booking.fare?.perSeat ?? null,
+    booking.fare?.currency ?? null,
+    booking.requestedTravel?.date ?? null,
+    booking.requestedTravel?.time ?? null,
+    booking.requestedTravel?.timezone ?? null,
   ];
 
   const result = await client.query(query, values);

@@ -11,6 +11,7 @@
 // pg returns NUMERIC/float columns as numbers already, but be defensive.
 const num = (value) => (value === null || value === undefined ? null : Number(value));
 
+// Map persisted booking details, including the immutable quote and requested travel.
 export function toBookingResponse(row) {
   return {
     bookingId: row.booking_id,
@@ -20,6 +21,16 @@ export function toBookingResponse(row) {
     requestedSeats: row.requested_seats,
     note: row.note,
     status: row.status,
+    fare: row.fare_per_seat == null ? null : {
+      perSeat: Number(row.fare_per_seat).toFixed(2),
+      total: (Math.round(Number(row.fare_per_seat) * 100) * row.requested_seats / 100).toFixed(2),
+      currency: row.fare_currency,
+    },
+    requestedTravel: row.requested_travel_date ? {
+      date: row.requested_travel_date,
+      time: row.requested_travel_time?.slice(0, 5) ?? null,
+      timezone: row.requested_travel_timezone,
+    } : null,
 
     // Where the passenger really wants to go (their own start / end)
     passengerJourney: {

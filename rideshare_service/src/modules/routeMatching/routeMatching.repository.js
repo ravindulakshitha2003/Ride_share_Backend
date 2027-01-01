@@ -260,3 +260,25 @@ export async function updateRequestSeats(routeId, delta) {
 
   return result.rows[0] || null;
 }
+
+// Reuse the search matcher's UTM closest-point and pickup-before-drop-off calculations for a selected ride.
+export async function verifyRouteMatch(rideId, origin, destination, pickup, dropoff, pickupMode, dropoffMode) {
+  const result = await pool.query(`
+    WITH points AS (
+      SELECT ST_Transform(route_line, 32644) AS line,
+        ST_Transform(ST_SetSRID(ST_MakePoint($2, $3), 4326), 32644) AS origin,
+        ST_Transform(ST_SetSRID(ST_MakePoint($4, $5), 4326), 32644) AS destination,
+        ST_Transform(ST_SetSRID(ST_MakePoint($6, $7), 4326), 32644) AS pickup,
+        ST_Transform(ST_SetSRID(ST_MakePoint($8, $9), 4326), 32644) AS dropoff
+      FROM driver_routes WHERE route_id = $1 AND status = 'PUBLISHED' AND departure_at > NOW()
+    )
+    SELECT ROUND(ST_Distance(line, origin))::int AS "pickupWalkDistanceM",
+           ROUND(ST_Distance(line, destination))::int AS "dropoffWalkDistanceM"
+    FROM points
+    WHERE ST_LineLocatePoint(line, origin) < ST_LineLocatePoint(line, destination)
+      AND ($10 <> 'WALK_TO_ROUTE' OR ST_DWithin(ST_ClosestPoint(line, origin), pickup, 5))
+      AND ($11 <> 'WALK_TO_ROUTE' OR ST_DWithin(ST_ClosestPoint(line, destination), dropoff, 5))
+  `, [rideId, origin.longitude, origin.latitude, destination.longitude, destination.latitude,
+    pickup.longitude, pickup.latitude, dropoff.longitude, dropoff.latitude, pickupMode, dropoffMode]);
+  return result.rows[0] ?? null;
+}

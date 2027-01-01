@@ -30,6 +30,10 @@ const BOOKING_COLUMNS = `
   b.requested_seats,
   b.note,
   b.status,
+  b.fare_per_seat, b.fare_currency,
+  b.requested_travel_date::text AS requested_travel_date,
+  b.requested_travel_time::text AS requested_travel_time,
+  b.requested_travel_timezone,
 
   b.passenger_origin_name,
   ST_Y(b.passenger_origin_location::geometry)      AS passenger_origin_lat,
@@ -88,7 +92,7 @@ export async function findBookingsForDriver(driverId, { status, rideId, limit, o
       WHERE b.driver_id = $1
         AND b.status = $2
         ${rideFilter}
-      ORDER BY b.created_at ASC
+      ORDER BY b.created_at ASC, b.booking_id ASC
       LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );

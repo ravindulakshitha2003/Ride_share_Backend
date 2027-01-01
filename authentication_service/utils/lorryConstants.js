@@ -16,3 +16,10 @@ export const LORRY_LIMITS = {
 };
 
 export const LORRY_STATUSES = ["Pending", "Approved", "Rejected"];
+// Document types shared by the existing vehicle details controller and response mapper.
+export const DOCUMENT_LABELS = {
+  crBook: "Registration certificate (CR book)",
+  revenueLicence: "Revenue licence",
+  insuranceCertificate: "Insurance certificate",
+};
+export const LORRY_DOCUMENT_TYPES = Object.keys(DOCUMENT_LABELS);

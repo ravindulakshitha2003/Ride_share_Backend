@@ -59,6 +59,8 @@ reviewSchema.index(
   { unique: true }
 );
 
+reviewSchema.index({ revieweeId: 1, status: 1 });
+
 const Review = mongoose.model('Review', reviewSchema);
 
 export default Review;

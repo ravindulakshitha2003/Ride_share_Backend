@@ -6,6 +6,7 @@ import { insertBooking } from '../repositories/bookingRepository.js';
 import { insertStatusHistory } from '../repositories/bookingLifecycleRepository.js';
 import { HttpError } from '../utils/httpError.js';
 
+// Persist the request and its initial history atomically.
 export async function createBooking(passengerId, payload) {
   // ---- Added for booking lifecycle --------------------------------------
   // Find out who drives this ride so the booking appears in that driver's
@@ -24,6 +25,8 @@ export async function createBooking(passengerId, payload) {
       rideId: payload.rideId,
       requestedSeats: payload.requestedSeats,
       note: payload.note,
+      fare: payload.fare,
+      requestedTravel: payload.requestedTravel,
       origin: payload.passengerJourney.origin,
       destination: payload.passengerJourney.destination,
       matchId: payload.matchedJourney.matchId,

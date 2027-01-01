@@ -12,10 +12,20 @@ const matchedJourneySchema = z.object({
   dropoffMode: z.enum(['WALK_TO_ROUTE', 'DRIVER_DETOUR']),
   pickupPoint: locationSchema,
   dropoffPoint: locationSchema,
-  pickupWalkDistanceM: z.number().int().min(0).default(0),
-  dropoffWalkDistanceM: z.number().int().min(0).default(0),
-  extraDistanceM: z.number().int().min(0).default(0),
-  extraDurationSeconds: z.number().int().min(0).default(0),
+  pickupWalkDistanceM: z.number().int().min(0).nullable().default(null),
+  dropoffWalkDistanceM: z.number().int().min(0).nullable().default(null),
+  extraDistanceM: z.number().int().min(0).nullable().default(null),
+  extraDurationSeconds: z.number().int().min(0).nullable().default(null),
+});
+
+// Validate the selected local travel date, time and IANA timezone.
+const requestedTravelSchema = z.object({
+  date: z.string().date(),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  timezone: z.string().min(1).refine((value) => {
+    try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; }
+    catch { return false; }
+  }, 'Invalid timezone'),
 });
 
 export const createBookingSchema = z.object({
@@ -27,4 +37,6 @@ export const createBookingSchema = z.object({
     destination: locationSchema,
   }),
   matchedJourney: matchedJourneySchema,
+  requestedTravel: requestedTravelSchema.optional().nullable(),
+  expectedFare: z.object({ perSeat: z.string().regex(/^\d{1,10}(\.\d{1,2})?$/), currency: z.string().trim().min(1).max(20) }).optional(),
 });

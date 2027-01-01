@@ -4,7 +4,7 @@ import {
   searchRoutes,
   getRouteDetails
 } from "./routeMatching.service.js";
-import { updateSeatsById, findRouteById } from './routeMatching.repository.js';
+import { updateSeatsById, findRouteById, verifyRouteMatch } from './routeMatching.repository.js';
 
 export const publishRoute = asyncHandler(async (req, res) => {
   // Save the route + stops in PostgreSQL. The 'ride.published' event is written
@@ -66,4 +66,20 @@ export const updateRideSeats = asyncHandler(async (req, res) => {
   console.log(`[ride-service] seats updated for ${id}: delta ${delta} -> available ${updated.available_seats}`);
 
   return res.status(200).json({ success: true, data: updated });
+});
+
+// Validate a trusted booking-service request against the selected published route.
+export const validateBookingMatch = asyncHandler(async (req, res) => {
+  const { passengerJourney, matchedJourney } = req.body ?? {};
+  const { origin, destination } = passengerJourney ?? {};
+  const { pickupPoint, dropoffPoint, pickupMode, dropoffMode } = matchedJourney ?? {};
+  const validPoint = point => Number.isFinite(point?.latitude) && Math.abs(point.latitude) <= 90 &&
+    Number.isFinite(point?.longitude) && Math.abs(point.longitude) <= 180;
+  if (![origin, destination, pickupPoint, dropoffPoint].every(validPoint) ||
+      ![pickupMode, dropoffMode].every(mode => ['WALK_TO_ROUTE', 'DRIVER_DETOUR'].includes(mode))) {
+    return res.status(400).json({ success: false, message: 'Invalid journey points' });
+  }
+  const data = await verifyRouteMatch(req.params.id, origin, destination, pickupPoint, dropoffPoint, pickupMode, dropoffMode);
+  if (!data) return res.status(409).json({ success: false, message: 'Selected route no longer matches' });
+  return res.json({ success: true, data });
 });

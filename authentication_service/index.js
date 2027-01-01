@@ -7,6 +7,8 @@ import mongoose from "mongoose";
 import multer from "multer";
 
 import authRoute from "./routes/authRoute.js";
+import { bookingServiceIdentity } from "./middleware/bookingServiceIdentity.js";
+import { getBookingPassengerProfiles } from "./controllers/bookingProfileController.js";
 import vehicleRoutes from "./routes/vehicleRoute.js";
 import driverRoutes from "./routes/driverRoute.js";
 
@@ -63,6 +65,7 @@ app.get("/health", (req, res) => {
 // 4. AUTHENTICATION ROUTES
 // ==========================================
 
+app.post("/internal/v1/booking-passenger-profiles/batch", bookingServiceIdentity, getBookingPassengerProfiles);
 app.use("/api/auth", authRoute);
 
 

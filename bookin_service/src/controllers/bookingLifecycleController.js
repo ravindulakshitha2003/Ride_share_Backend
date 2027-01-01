@@ -194,6 +194,7 @@ async function publishBookingNotifications(booking, action) {
 export const listDriverRequestsController = asyncHandler(async (req, res) => {
   const query = validate(driverListQuerySchema, req.query);
   const bookings = await listDriverBookings(req.user.id, query);
+  res.set("Cache-Control", "private, no-store");
 
   return res.json({
     success: true,
@@ -213,6 +214,7 @@ export const listDriverRequestsController = asyncHandler(async (req, res) => {
 export const getDriverRequestDetailsController = asyncHandler(async (req, res) => {
   const { bookingId } = validate(bookingIdParamSchema, req.params);
   const booking = await getDriverBookingDetails(req.user.id, bookingId);
+  res.set("Cache-Control", "private, no-store");
 
   return res.json({
     success: true,
@@ -365,7 +367,7 @@ export const getRideProfilesController = asyncHandler(async (req, res) => {
   const profiles = await getRideProfiles(
     String(rideId).trim(),
     driverId,
-    req.headers.authorization,
+    req.user,
   );
 
   return res.json({

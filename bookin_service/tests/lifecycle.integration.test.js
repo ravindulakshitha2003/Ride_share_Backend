@@ -1,7 +1,7 @@
 // =============================================================================
 // Integration test: real HTTP requests -> real PostgreSQL.
 //
-// Needs: PostgreSQL running with migrations 001-004 applied, and a .env with
+// Needs: PostgreSQL running with migrations 001-006 applied, and a .env with
 // DATABASE_URL. RabbitMQ is NOT needed (events just log a warning).
 // The suite uses explicit development ride-service bypass for local seat tests.
 //
@@ -65,7 +65,7 @@ function bookingBody(seats = 1) {
       destination: point('Colombo Fort', 6.9344, 79.8428),
     },
     matchedJourney: {
-      matchId: 'match-1',
+      matchId: RIDE,
       pickupMode: 'WALK_TO_ROUTE',
       dropoffMode: 'DRIVER_DETOUR',
       pickupPoint: point('Katubedda Junction', 6.7969, 79.8885),
@@ -282,5 +282,67 @@ test('a failed seat reservation leaves the request pending and retry reserves se
   } finally {
     process.env.RIDE_SERVICE_URL = '';
     await new Promise((resolve) => rideService.close(resolve));
+  }
+});
+
+
+test('pending driver request shows authoritative fare, correct passenger profile and four stored locations', async () => {
+  const passengerId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+  const profileCalls = [];
+  const fakeRide = createServer(async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'POST') {
+      res.end(JSON.stringify({ success: true, data: { pickupWalkDistanceM: 250, dropoffWalkDistanceM: 50 } }));
+    } else {
+      res.end(JSON.stringify({ success: true, data: {
+        route_id: RIDE, driver_id: DRIVER_ID, available_seats: 4, status: 'PUBLISHED',
+        departure_at: '2099-01-01T00:00:00Z', price_per_seat: '250.25', currency: 'LKR',
+        origin_name: 'Driver start', destination_name: 'Driver end',
+        route_geometry: { type: 'LineString', coordinates: [[79.8, 6.9], [79.9, 7.0]] },
+      } }));
+    }
+  });
+  const fakeAuth = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const ids = JSON.parse(body).userIds;
+    profileCalls.push(ids);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ success: true, data: ids.includes(passengerId) ? [
+      { id: passengerId, name: 'Requesting passenger', emailVerified: true, rating: { average: 4.5, count: 2 } }
+    ] : [] }));
+  });
+  await Promise.all([fakeRide, fakeAuth].map(service => new Promise(resolve => service.listen(0, '127.0.0.1', resolve))));
+  const originalAuth = process.env.AUTH_SERVICE_URL;
+  process.env.RIDE_SERVICE_URL = `http://127.0.0.1:${fakeRide.address().port}`;
+  process.env.AUTH_SERVICE_URL = `http://127.0.0.1:${fakeAuth.address().port}`;
+  try {
+    const body = { ...bookingBody(2), expectedFare: { perSeat: '250.00', currency: 'LKR' },
+      requestedTravel: { date: '2099-01-01', timezone: 'Asia/Colombo' } };
+    const conflict = await call('POST', '/', auth(passengerId), body);
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.code, 'FARE_CHANGED');
+    body.expectedFare.perSeat = '250.25';
+    const created = await call('POST', '/', auth(passengerId), body);
+    assert.equal(created.status, 201);
+    const path = '/driver/requests/' + created.body.data.bookingId;
+    assert.equal((await call('GET', path, OTHER_DRIVER)).status, 404);
+    assert.equal(profileCalls.length, 0);
+    const detail = await call('GET', path, DRIVER);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.data.passenger.name, 'Requesting passenger');
+    assert.equal(detail.body.data.passengerJourney.origin.name, body.passengerJourney.origin.name);
+    assert.equal(detail.body.data.passengerJourney.destination.name, body.passengerJourney.destination.name);
+    assert.equal(detail.body.data.pickup.name, body.matchedJourney.pickupPoint.name);
+    assert.equal(detail.body.data.dropoff.name, body.matchedJourney.dropoffPoint.name);
+    assert.equal(detail.body.data.note, body.note);
+    assert.deepEqual(detail.body.data.fare, { perSeat: '250.25', total: '500.50', currency: 'LKR' });
+    assert.equal(detail.body.data.ride.origin.name, 'Driver start');
+    assert.equal(detail.body.data.requestedTravel.date, '2099-01-01');
+  } finally {
+    process.env.RIDE_SERVICE_URL = '';
+    if (originalAuth == null) delete process.env.AUTH_SERVICE_URL;
+    else process.env.AUTH_SERVICE_URL = originalAuth;
+    await Promise.all([fakeRide, fakeAuth].map(service => new Promise(resolve => service.close(resolve))));
   }
 });

@@ -29,3 +29,11 @@ export async function destroyLorryPhoto(publicId) {
     console.error("Lorry photo cleanup failed:", error.message);
   }
 }
+// Provide the existing vehicle details controller a time-limited private download URL.
+export function signedDocumentUrl(document, ttlSeconds) {
+  return cloudinary.utils.private_download_url(document.publicId, document.format, {
+    resource_type: document.resourceType || "image",
+    type: "authenticated",
+    expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
+  });
+}

@@ -9,6 +9,7 @@
    003_create_booking_status_history.sql
    004_booking_lifecycle.sql
    005_completion_verification.sql
+   006_booking_request_details.sql
 
 3. Set DATABASE_URL in .env, e.g.
    postgresql://postgres:<password>@localhost:5432/bookingdb

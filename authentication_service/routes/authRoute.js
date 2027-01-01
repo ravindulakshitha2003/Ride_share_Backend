@@ -1,5 +1,6 @@
 
 import express from "express";
+import { bookingServiceIdentity } from "../middleware/bookingServiceIdentity.js";
 
 import {
   register,
@@ -52,7 +53,7 @@ import {
 
 const router = express.Router();
 
-router.post('/users/profiles/batch', getBatchUserProfiles);
+router.post('/users/profiles/batch', bookingServiceIdentity, getBatchUserProfiles);
 
 // Passenger registration
 router.post(

@@ -1,11 +1,12 @@
 import express from 'express';
+import { bookingServiceIdentity } from './middleware/bookingServiceIdentity.js';
 import cors from 'cors';
 
 import routeMatchingRoutes from './modules/routeMatching/routeMatching.routes.js';
 import notFound from './middleware/notFound.js';
 import errorHandler from './middleware/errorHandler.js';
 import { authenticateToken } from './middleware/authMiddleware.js';
-import { getRoute, updateRideSeats } from './modules/routeMatching/routeMatching.controller.js';
+import { getRoute, updateRideSeats, validateBookingMatch } from './modules/routeMatching/routeMatching.controller.js';
 
 const app = express();
 
@@ -23,8 +24,9 @@ app.get('/health', (req, res) => {
 });
 
 // Internal routes for booking service – no auth (service-to-service)
-app.get('/api/v1/rides/:id', getRoute);
-app.patch('/api/v1/rides/:id/seats', updateRideSeats);
+app.get('/api/v1/rides/:id', bookingServiceIdentity, getRoute);
+app.patch('/api/v1/rides/:id/seats', bookingServiceIdentity, updateRideSeats);
+app.post('/api/v1/rides/:id/match', bookingServiceIdentity, validateBookingMatch);
 // app.patch('/api/v1/ridesReqest/:id/seats', updateRideRequestSeats);
 
 app.use('/api/v1/route-matching', authenticateToken ,routeMatchingRoutes);
